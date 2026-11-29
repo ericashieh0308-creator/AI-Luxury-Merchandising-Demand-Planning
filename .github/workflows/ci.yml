@@ -50,3 +50,8 @@ jobs:
         run: ./scripts/run_phase6.ps1 -PublicOnly
       - if: runner.os == 'Linux'
         run: python -m scripts.build_phase6 --public-only
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/repair_powerbi.ps1 -PublicOnly -NoOpen
+      - if: runner.os == 'Linux'
+        run: python -m scripts.repair_powerbi --public-only --no-open

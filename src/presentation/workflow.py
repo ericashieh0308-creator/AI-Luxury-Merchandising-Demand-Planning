@@ -43,6 +43,7 @@ def build(output, planning_root, *, public_only=False, progress=print):
     observed = None if public_only else local_observed(planning_root)
     identity = {
         "public_bundle_sha256": digest(DEMO / "bundle.json"),
+        "power_bi_compatibility": powerbi.compatibility_fingerprint(),
         "private_snapshot": observed[0] if observed else None,
         "private_observed_sha256": observed[1] if observed else None,
         "implementation_sha256": sha256("".join(
@@ -56,6 +57,9 @@ def build(output, planning_root, *, public_only=False, progress=print):
         recorded = read_json(manifest)
         if recorded.get("identity") == identity and all((destination / name).is_file() and
                 digest(destination / name) == checksum for name, checksum in recorded["artifacts"].items()):
+            powerbi.validate(destination / "public/PowerBI")
+            if observed:
+                powerbi.validate(destination / "private/PowerBI")
             progress("Reusing the completed presentation package.")
             return destination
         raise ValueError("An existing completed package failed integrity checks. Use another output directory.")
@@ -103,7 +107,8 @@ def build(output, planning_root, *, public_only=False, progress=print):
             f"Excel has {excel['worksheets']} worksheets, {excel['formulas']} formula cells and {excel['cached_kpis']} reconciled default KPI caches.",
             "Excel formula references, named inputs and cached values were checked programmatically. Native Excel recalculation was not run.",
             f"Power BI has {bi['pages']} pages, {bi['visuals']} visuals, {bi['relationships']} relationships and {bi['measures']} explicit measures.",
-            "PBIR layout and field references, TMDL references, grain, foreign keys and query columns passed static validation.",
+            f"Microsoft JSON schemas passed for {bi['official_schema_documents']} generated public Power BI documents.",
+            "PBIR layout, field bindings, model templates, foreign keys and query columns passed static validation.",
             "Power BI Desktop opening, refresh, rendering and native DAX evaluation require Windows verification.",
             "Streamlit uses the same canonical KPI function and synthetic bundle. UI initialization and interactive actions are tested separately.",
         ])

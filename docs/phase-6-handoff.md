@@ -29,3 +29,5 @@ The executive defaults use base optimized forward monthly finance and the matche
 The bundle, workbook and BI facts share the KPI registry. Exported Power BI finance contains monthly rows only. Evaluation and policy distinguish forward and holdout records. Product, store, date, scenario and policy dimensions have unique keys and single-direction relationships. The generated dictionary lists composite fact grains. Forecasts and policy comparisons are scoped separately, and no actual and synthetic results are added together.
 
 The three products support Phase 7 integration design. Native Excel and Power BI sign-off remains a Windows task. No portfolio PDF, LinkedIn post, or public deployment is part of Phase 6.
+
+For an existing build affected by missing Power BI metadata, use the [Phase 6.1 Power BI-only repair](phase-6-1-power-bi-repair.md).

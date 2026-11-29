@@ -1,18 +1,23 @@
 """Generate a PBIP project with PBIR visuals and a TMDL import model."""
 
 import csv
+from pathlib import Path
+from hashlib import sha256
+from datetime import date
+from math import isfinite
 import re
 from uuid import NAMESPACE_URL, uuid5
 
-from jsonschema import validate as validate_json
 
 from src.forecasting.experiment import json_file
 from src.forecasting.snapshot import read_json
+from src.data.pipeline import digest
 from src.presentation.data import SPECS, columns
+from src.presentation.pbip_schema import EDITOR, PAGE, PAGES as PAGES_SCHEMA, PBIP, PBIR, PBISM, REPORT, THEME, VERSION, VISUAL, SCHEMA_DIR, validate_file
 from src.presentation.design import BURGUNDY, CHAMPAGNE, ESPRESSO, IVORY, PAGES, SAGE, WHITE
 
 NAME = "Luxury_Merchandising"
-SCHEMA = "https://developer.microsoft.com/json-schemas/fabric/item/report/definition"
+PROJECT_FORMAT = "PBIP-1.0-PBIR-4.0-Enhanced-2.0.0-TMDL-4.0"
 PORTABLE_ROOT = "C:\\PlanningDemo\\Data"
 TYPES = {"s": ("string", "type text"), "i": ("int64", "Int64.Type"),
          "n": ("double", "type number"), "b": ("boolean", "type logical"),
@@ -136,6 +141,7 @@ def table_tmdl(name, types, declared):
         if table == name:
             content.extend(("", f"\tmeasure '{label}' = {dax}", f"\t\tformatString: {fmt}"))
     transforms = []
+    names = ", ".join('"' + name + '"' for name in types)
     for name_col, kind in types.items():
         native, m_type = TYPES[kind]
         content.extend(("", f"\tcolumn {name_col}", f"\t\tdataType: {native}",
@@ -147,7 +153,8 @@ def table_tmdl(name, types, declared):
                     "\t\t\t\tlet",
                     f'\t\t\t\t    Source = Csv.Document(File.Contents(DataRoot & "\\{name}.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),',
                     "\t\t\t\t    Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),",
-                    '\t\t\t\t    Typed = Table.TransformColumnTypes(Headers, {' + ", ".join(transforms) + '}, "en-US")',
+                    '\t\t\t\t    Blanks = Table.ReplaceValue(Headers, "", null, Replacer.ReplaceValue, {' + names + '}),',
+                    '\t\t\t\t    Typed = Table.TransformColumnTypes(Blanks, {' + ", ".join(transforms) + '}, "en-US")',
                     "\t\t\t\tin", "\t\t\t\t    Typed", ""))
     return "\n".join(content)
 
@@ -180,7 +187,7 @@ def visual(path, name, role, rectangle, bindings=None, title=None, paragraph=Non
     if role == "slicer":
         box["objects"] = {"data": [{"properties": {"mode": literal("'Dropdown'")}}]}
     json_file(path / name / "visual.json", {
-        "$schema": f"{SCHEMA}/visualContainer/1.7.0/schema.json", "name": name,
+        "$schema": VISUAL, "name": name,
         "position": {"x": x, "y": y, "width": w, "height": h, "z": y*10+x, "tabOrder": y*10+x},
         "visual": box,
     })
@@ -211,19 +218,17 @@ def build(project, bundle, observed=None):
         path.mkdir(parents=True, exist_ok=True)
     tables, types, links = normalize(bundle, observed)
     declared = measures()
-    json_file(project / (NAME + ".pbip"), {"version": "1.0", "artifacts": [{"report": {"path": report.name}}],
+    json_file(project / (NAME + ".pbip"), {"$schema": PBIP, "version": "1.0", "artifacts": [{"report": {"path": report.name}}],
                                           "settings": {"enableAutoRecovery": True}})
-    json_file(model / "definition.pbism", {"version": "4.0", "settings": {}})
-    json_file(report / "definition.pbir", {"version": "4.0", "datasetReference": {"byPath": {"path": "../" + model.name}}})
+    json_file(model / "definition.pbism", {"$schema": PBISM, "version": "4.0", "settings": {}})
+    (model / ".pbi").mkdir()
+    json_file(model / ".pbi/editorSettings.json", EDITOR_SETTINGS)
+    json_file(report / "definition.pbir", {"$schema": PBIR, "version": "4.0", "datasetReference": {"byPath": {"path": "../" + model.name}}})
     definition = model / "definition"
-    text(definition / "database.tmdl", "database\n\tcompatibilityLevel: 1601\n")
-    text(definition / "model.tmdl", "model Model\n\tculture: en-US\n\tdefaultPowerBIDataSourceVersion: powerBI_V3\n"
-         "\tsourceQueryCulture: en-US\n\n" +
-         "".join(f"ref table {name}\n" for name in tables))
+    text(definition / "database.tmdl", DATABASE_TMDL)
+    text(definition / "model.tmdl", model_tmdl(tables))
     configure_expression(project, PORTABLE_ROOT)
-    text(definition / "relationships.tmdl", "\n".join(
-        f"relationship {uuid5(NAMESPACE_URL, '.'.join(link))}\n\tfromColumn: {link[0]}.{link[1]}\n"
-        f"\ttoColumn: {link[2]}.{link[3]}\n" for link in links))
+    text(definition / "relationships.tmdl", relationship_tmdl(links))
     for name, data in tables.items():
         text(definition / "tables" / f"{name}.tmdl", table_tmdl(name, types[name], declared))
         with (project / "Data" / f"{name}.csv").open("w", encoding="utf-8", newline="") as handle:
@@ -241,7 +246,7 @@ def build(project, bundle, observed=None):
     json_file(resources / "IvoryChampagne.json", theme)
     json_file(project / "IvoryChampagne.json", theme)
     json_file(report / "definition/report.json", {
-        "$schema": f"{SCHEMA}/report/1.2.0/schema.json",
+        "$schema": REPORT, "layoutOptimization": "None",
         "themeCollection": {"baseTheme": {"name": "CY24SU10", "reportVersionAtImport": "5.60", "type": "SharedResources"},
                             "customTheme": {"name": "IvoryChampagne.json", "reportVersionAtImport": "5.60", "type": "RegisteredResources"}},
         "resourcePackages": [{"name": "SharedResources", "type": "SharedResources", "items": [
@@ -249,6 +254,7 @@ def build(project, bundle, observed=None):
             {"name": "RegisteredResources", "type": "RegisteredResources", "items": [
                 {"name": "IvoryChampagne.json", "path": "IvoryChampagne.json", "type": "CustomTheme"}]}],
     })
+    json_file(report / "definition/version.json", {"$schema": VERSION, "version": "2.0.0"})
     p = report / "definition/pages"
     ordering = []
     cues = (
@@ -270,7 +276,7 @@ def build(project, bundle, observed=None):
         ordering.append(page)
         directory = p / page
         directory.mkdir()
-        json_file(directory / "page.json", {"$schema": f"{SCHEMA}/page/1.3.0/schema.json",
+        json_file(directory / "page.json", {"$schema": PAGE,
                                              "name": page, "displayName": f"{index:02d} {title}", "displayOption": "FitToPage",
                                              "height": 720, "width": 1280})
         container = directory / "visuals"
@@ -311,71 +317,212 @@ def build(project, bundle, observed=None):
         elif extra:
             visual(container, "Supporting", "tableEx", (30, 459, 1210, 224),
                    {"Values": [field("F_" + extra, col) for col in COLUMNS[extra].split()]}, title=extra.upper() + " detail")
-    json_file(p / "pages.json", {"$schema": f"{SCHEMA}/pagesMetadata/1.0.0/schema.json",
+    json_file(p / "pages.json", {"$schema": PAGES_SCHEMA,
                                  "pageOrder": ordering, "activePageName": ordering[0]})
     json_file(project / "model_contract.json", {
         "dimensions": DIMENSIONS, "columns": types, "many_to_one": links, "fact_grains": GRAINS,
         "measures": {key: {"table": row[0], "dax": row[1], "format": row[2]} for key, row in declared.items()},
-        "observed_disconnected": observed is not None,
+        "observed_disconnected": observed is not None, "project_format": PROJECT_FORMAT,
     })
     return validate(project)
 
 
-def configure_expression(project, root):
-    path = project / (NAME + ".SemanticModel") / "definition/expressions.tmdl"
+EDITOR_SETTINGS = {"$schema": EDITOR, "autodetectRelationships": False,
+                   "relationshipImportEnabled": False, "relationshipRefreshEnabled": False,
+                   "typeDetectionEnabled": False}
+DATABASE_TMDL = "database\n\tcompatibilityLevel: 1601\n"
+
+
+def model_tmdl(tables):
+    return ("model Model\n\tculture: en-US\n\tdefaultPowerBIDataSourceVersion: powerBI_V3\n"
+            "\tsourceQueryCulture: en-US\n\n" + "".join(f"ref table {name}\n" for name in tables))
+
+
+def relationship_tmdl(links):
+    return "\n".join(
+        f"relationship {uuid5(NAMESPACE_URL, '.'.join(link))}\n\tfromColumn: {link[0]}.{link[1]}\n"
+        f"\ttoColumn: {link[2]}.{link[3]}\n" for link in links
+    )
+
+
+def data_root_expression(root):
     value = str(root).replace('"', '""').replace("#", "#(#)")
-    text(path, f'expression DataRoot = "{value}" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]\n')
+    return f'expression DataRoot = "{value}" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]\n'
+
+
+def configure_expression(project, root):
+    text(project / (NAME + ".SemanticModel") / "definition/expressions.tmdl", data_root_expression(root))
+
+
+def compatibility_fingerprint():
+    schemas = sorted(path for path in SCHEMA_DIR.rglob("*") if path.suffix in {".json", ".gz"})
+    return sha256((PROJECT_FORMAT + digest(Path(__file__)) +
+                   "".join(digest(path) for path in schemas)).encode()).hexdigest()
+
+
+def verify_theme(project, report, document):
+    expected = {
+        "SharedResources": ("CY24SU10", "BaseThemes/CY24SU10.json", "BaseTheme"),
+        "RegisteredResources": ("IvoryChampagne.json", "IvoryChampagne.json", "CustomTheme"),
+    }
+    packages = {}
+    for package in document["resourcePackages"]:
+        if package["name"] != package["type"] or package["name"] in packages or package.get("disabled", False):
+            raise ValueError("Invalid report theme resource package")
+        packages[package["name"]] = [(item["name"], item["path"], item["type"]) for item in package["items"]]
+    if packages != {key: [item] for key, item in expected.items()}:
+        raise ValueError("Broken report theme resource registration")
+    themes = document["themeCollection"]
+    for kind, package in (("baseTheme", "SharedResources"), ("customTheme", "RegisteredResources")):
+        if themes.get(kind) != {"name": expected[package][0], "type": package, "reportVersionAtImport": "5.60"}:
+            raise ValueError("Incompatible report theme metadata")
+    registered = report / "StaticResources/RegisteredResources/IvoryChampagne.json"
+    external = validate_file(project / "IvoryChampagne.json", THEME)
+    if validate_file(registered, THEME) != external:
+        raise ValueError("Registered theme differs from the portable theme")
+
+
+def verify_model(project, model, contract):
+    definition = model / "definition"
+    if validate_file(model / ".pbi/editorSettings.json", EDITOR) != EDITOR_SETTINGS:
+        raise ValueError("Unexpected semantic model editor settings")
+    columns = contract["columns"]
+    links = contract["many_to_one"]
+    declared = measures()
+    if contract.get("project_format") != PROJECT_FORMAT:
+        raise ValueError("Incompatible Power BI project format")
+    if contract["measures"] != {key: {"table": row[0], "dax": row[1], "format": row[2]} for key, row in declared.items()}:
+        raise ValueError("Power BI measure contract differs from the approved measures")
+    expected = {
+        "database.tmdl": DATABASE_TMDL, "model.tmdl": model_tmdl(columns),
+        "relationships.tmdl": relationship_tmdl(links),
+        **{f"tables/{name}.tmdl": table_tmdl(name, fields, declared) for name, fields in columns.items()},
+    }
+    actual_files = {path.relative_to(definition).as_posix() for path in definition.rglob("*") if path.is_file()}
+    required = set(expected) | {"expressions.tmdl"}
+    if actual_files != required:
+        missing = sorted(required - actual_files)
+        extra = sorted(actual_files - required)
+        raise ValueError(f"TMDL definition file mismatch. Missing: {missing}. Unexpected: {extra}.")
+    for path, template in expected.items():
+        found = (definition / path).read_text(encoding="utf-8-sig")
+        if found != template:
+            raise ValueError(f"Unexpected TMDL syntax or properties in {path}")
+    expression = (definition / "expressions.tmdl").read_text(encoding="utf-8-sig")
+    if expression not in {data_root_expression(PORTABLE_ROOT), data_root_expression((project / "Data").resolve())}:
+        raise ValueError("Power Query DataRoot does not reference the project's Data folder")
+    expected_csv = {f"{name}.csv" for name in columns}
+    if {path.name for path in (project / "Data").iterdir()} != expected_csv:
+        raise ValueError("Power Query data files do not match the model allowlist")
+    data = {}
+    for name, fields in columns.items():
+        with (project / "Data" / f"{name}.csv").open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if reader.fieldnames != list(fields):
+                raise ValueError("Power Query column mapping or order is invalid")
+            records = list(reader)
+            for row in records:
+                if set(row) != set(fields) or any(value is None for value in row.values()):
+                    raise ValueError("Power Query CSV record width is invalid")
+                for field, kind in fields.items():
+                    value = row[field]
+                    if not value or kind == "s":
+                        continue
+                    try:
+                        if kind == "d":
+                            date.fromisoformat(value)
+                        elif kind == "i":
+                            int(value)
+                        elif kind == "n" and not isfinite(float(value)):
+                            raise ValueError("Nonfinite number")
+                        elif kind == "b" and value not in {"true", "false"}:
+                            raise ValueError("Invalid logical value")
+                    except ValueError as error:
+                        raise ValueError(f"Power Query type check failed for {name}.{field}") from error
+            if name.startswith("F_"):
+                grain = GRAINS[name[2:]].split()
+                if len({tuple(row[field] for field in grain) for row in records}) != len(records):
+                    raise ValueError("Power BI CSV contains duplicate fact keys")
+            data[name] = records
+    defaults = {"product_key": "Product", "store_key_dim": "Store", "scenario_key": "Scenario",
+                "policy_key": "Policy", "day_key": "Calendar"}
+    required_links = {(table, field, dimension, next(iter(DIMENSIONS[dimension])))
+                      for table, fields in columns.items() if table.startswith("F_")
+                      for field, dimension in defaults.items() if field in fields}
+    if {tuple(link) for link in links} != required_links:
+        raise ValueError("Power BI relationship set is incomplete or unexpected")
+    for fact, fk, dimension, pk in links:
+        if (not fact.startswith("F_") or dimension not in DIMENSIONS or pk != next(iter(DIMENSIONS[dimension]))
+                or fk not in columns.get(fact, {})):
+            raise ValueError("Invalid semantic model relationship")
+        ids = {row[pk] for row in data[dimension]}
+        if "" in ids or len(ids) != len(data[dimension]) or any(
+            row[fk] and row[fk] not in ids for row in data[fact]
+        ):
+            raise ValueError("Power BI dimension keys or foreign keys are invalid")
+    if len({tuple(link) for link in links}) != len(links):
+        raise ValueError("Duplicate semantic model relationship")
+    for _, dax, _ in declared.values():
+        for entity, column in re.findall(r"(\w+)\[(\w+)\]", dax):
+            if column not in columns.get(entity, {}):
+                raise ValueError("Unresolved DAX field")
+        measure_refs = re.findall(r"(?<![\w'])\[([^\]]+)\]", dax)
+        if any(reference not in declared for reference in measure_refs):
+            raise ValueError("Unresolved DAX measure")
 
 
 def validate(project):
     contract = read_json(project / "model_contract.json")
-    shape = {
-        "type": "object", "required": ["$schema", "name", "position", "visual"],
-        "properties": {
-            "$schema": {"const": f"{SCHEMA}/visualContainer/1.7.0/schema.json"},
-            "name": {"type": "string"},
-            "position": {"type": "object", "required": ["x", "y", "width", "height", "z", "tabOrder"],
-                         "additionalProperties": {"type": "number"}},
-            "visual": {"type": "object", "required": ["visualType"], "properties": {
-                "visualType": {"enum": ["textbox", "slicer", "card", "tableEx", "lineChart"]},
-            }},
-        },
-    }
     report = project / (NAME + ".Report")
     model = project / (NAME + ".SemanticModel")
     pages = report / "definition/pages"
-    definitions = read_json(pages / "pages.json")
-    if (len(set(definitions["pageOrder"])) != 12 or definitions["activePageName"] not in definitions["pageOrder"]
-            or read_json(report / "definition.pbir")["datasetReference"]["byPath"]["path"] != "../" + model.name):
-        raise ValueError("Invalid navigation or semantic model reference")
-    relationships = (model / "definition/relationships.tmdl").read_text(encoding="utf-8")
-    if "bothDirections" in relationships or relationships.count("relationship ") != len(contract["many_to_one"]):
-        raise ValueError("Unexpected relation cardinality or direction")
-    for table, columns_ in contract["columns"].items():
-        tmdl = (model / "definition/tables" / f"{table}.tmdl").read_text(encoding="utf-8")
-        if f'DataRoot & "\\{table}.csv"' not in tmdl:
-            raise ValueError("Broken Power Query path")
-        with (project / "Data" / f"{table}.csv").open(encoding="utf-8", newline="") as handle:
-            if set(next(csv.reader(handle))) != set(columns_):
-                raise ValueError("Broken Power Query column mapping")
-    for name, item in contract["measures"].items():
-        tmdl = (model / "definition/tables" / f"{item['table']}.tmdl").read_text(encoding="utf-8")
-        if f"measure '{name}' = {item['dax']}" not in tmdl:
-            raise ValueError("Missing TMDL measure")
-        for entity, column in re.findall(r"(\w+)\[(\w+)\]", item["dax"]):
-            if column not in contract["columns"].get(entity, {}):
-                raise ValueError("Unresolved DAX field")
+    documents = [
+        validate_file(project / (NAME + ".pbip"), PBIP),
+        validate_file(report / "definition.pbir", PBIR),
+        validate_file(model / "definition.pbism", PBISM),
+        validate_file(report / "definition/version.json", VERSION),
+    ]
+    if [item["version"] for item in documents] != ["1.0", "4.0", "4.0", "2.0.0"]:
+        raise ValueError("Incompatible PBIP, PBIR, or TMDL envelope versions")
+    if (documents[0]["artifacts"] != [{"report": {"path": report.name}}]
+            or documents[1]["datasetReference"] != {"byPath": {"path": "../" + model.name}}):
+        raise ValueError("Invalid report or semantic model reference")
+    report_definition = validate_file(report / "definition/report.json", REPORT)
+    definitions = validate_file(pages / "pages.json", PAGES_SCHEMA)
+    if (len(definitions["pageOrder"]) != 12 or len(set(definitions["pageOrder"])) != 12
+            or definitions["activePageName"] not in definitions["pageOrder"]):
+        raise ValueError("Invalid navigation or page order")
+    verify_theme(project, report, report_definition)
+    verify_model(project, model, contract)
+    if {path.name for path in pages.iterdir() if path.is_dir()} != set(definitions["pageOrder"]):
+        raise ValueError("Report page folders do not match the navigation metadata")
     count = 0
     for page in definitions["pageOrder"]:
-        metadata = read_json(pages / page / "page.json")
+        metadata = validate_file(pages / page / "page.json", PAGE)
         if (metadata["name"], metadata["width"], metadata["height"]) != (page, 1280, 720):
             raise ValueError("Invalid page schema or canvas")
         boxes = []
-        for path in (pages / page / "visuals").glob("*/visual.json"):
-            value = read_json(path)
-            validate_json(value, shape)
-            if value["$schema"] != f"{SCHEMA}/visualContainer/1.7.0/schema.json" or value["name"] != path.parent.name:
+        visual_dirs = list((pages / page / "visuals").iterdir())
+        if not {"Heading", "Provenance", "Detail"} <= {item.name for item in visual_dirs}:
+            raise ValueError("Report page is missing mandatory visuals")
+        for folder in visual_dirs:
+            path = folder / "visual.json"
+            value = validate_file(path, VISUAL)
+            if value["$schema"] != VISUAL or value["name"] != path.parent.name:
                 raise ValueError("Invalid PBIR visual identity")
+            visual_definition = value["visual"]
+            role = visual_definition["visualType"]
+            object_keys = {"textbox": {"general"}, "slicer": {"data"}, "lineChart": set(),
+                           "card": set(), "tableEx": set()}
+            if (role not in object_keys or set(visual_definition.get("objects", {})) != object_keys[role]
+                    or set(visual_definition.get("visualContainerObjects", {})) - {"title"}):
+                raise ValueError("Unsupported visual role or formatting properties")
+            for title in visual_definition.get("visualContainerObjects", {}).get("title", []):
+                if set(title["properties"]) != {"show", "text", "fontSize"}:
+                    raise ValueError("Unsupported visual title properties")
+            keys = set(visual_definition.get("query", {}).get("queryState", {}))
+            if keys != (set() if role == "textbox" else {"Category", "Y"} if role == "lineChart" else {"Values"}):
+                raise ValueError("Incompatible visual query roles")
             position = value["position"]
             x, y, w, h = (position[key] for key in ("x", "y", "width", "height"))
             if min(x, y) < 0 or min(w, h) <= 0 or x+w > 1280 or y+h > 720 or any(
@@ -392,4 +539,6 @@ def validate(project):
                             or kind == "Column" and key not in contract["columns"].get(entity, {})):
                         raise ValueError("Broken visual field reference")
             count += 1
-    return {"pages": 12, "visuals": count, "relationships": len(contract["many_to_one"]), "measures": len(contract["measures"])}
+    return {"pages": 12, "visuals": count, "relationships": len(contract["many_to_one"]),
+            "measures": len(contract["measures"]), "official_schema_documents": count + 21,
+            "project_format": PROJECT_FORMAT, "desktop_execution_verified": False}
