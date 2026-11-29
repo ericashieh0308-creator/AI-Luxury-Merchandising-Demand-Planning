@@ -3,3 +3,8 @@ dashboard/streamlit/demo/*.json text eol=lf
 
 # Preserve upstream schema bytes and tolerate their Windows line endings in diffs.
 third_party/microsoft_powerbi/** -text whitespace=cr-at-eol
+
+# Preserve public portfolio hashes across platforms.
+portfolio/final/** text eol=lf
+portfolio/final/**/*.pdf binary
+scripts/portfolio_report.py text eol=lf

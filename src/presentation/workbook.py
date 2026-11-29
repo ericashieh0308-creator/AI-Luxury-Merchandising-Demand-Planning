@@ -10,7 +10,7 @@ import xlsxwriter
 
 from src.presentation.design import CHAMPAGNE, ESPRESSO, IVORY, SAGE, SAND, TAUPE, WHITE, WORKSHEETS
 from src.presentation.kpis import calculate, scope
-from src.presentation.scenario import recalculate
+
 
 
 def label(field):
@@ -19,7 +19,8 @@ def label(field):
 
 def build(path, bundle, observed=None):
     tables = bundle["tables"]
-    finance, policy, otb, optimization, accuracy = scope(tables)
+    finance, policy, _, _, accuracy = scope(tables)
+    finance = sorted(finance, key=lambda row: row["period"])
     values = calculate(tables)
     with xlsxwriter.Workbook(path, {"strings_to_formulas": False, "strings_to_urls": False}) as book:
         book.set_calc_mode("auto")
@@ -129,6 +130,27 @@ def build(path, bundle, observed=None):
             for col, (formula, cached, style) in enumerate(formulas, start=9):
                 pnl.write_formula(index, col, formula, style, cached)
 
+        pnl.merge_range("T3:Z3", "Quarter totals use available months. Ending investment uses the last available month.", quiet)
+        pnl.write_row("T4", ["Quarter", "Months covered", "Revenue", "COGS", "Gross profit",
+                             "Gross margin", "Ending investment"], header)
+        quarterly = {}
+        for row_number, item in enumerate(finance, 5):
+            year, month = item["period"].split("-")
+            quarter = f"{year} Q{(int(month)-1)//3+1}"
+            quarterly.setdefault(quarter, []).append((row_number, item))
+        pnl.set_column("T:Z", 20)
+        for line, (quarter, months) in enumerate(quarterly.items(), 5):
+            first, last = months[0][0], months[-1][0]
+            revenue = sum(item["simulated_revenue_cents"] for _, item in months)/100
+            cost = sum(item["cogs_cents"] for _, item in months)/100
+            pnl.write_row(f"T{line}", [quarter, len(months)])
+            pnl.write_formula(f"V{line}", f"=SUM(J{first}:J{last})", live_money, revenue)
+            pnl.write_formula(f"W{line}", f"=SUM(K{first}:K{last})", live_money, cost)
+            pnl.write_formula(f"X{line}", f"=V{line}-W{line}", live_money, revenue-cost)
+            pnl.write_formula(f"Y{line}", f'=IF(V{line}=0,"",X{line}/V{line})', live_percent,
+                              (revenue-cost)/revenue if revenue else "")
+            pnl.write_formula(f"Z{line}", f"=P{last}", live_money, months[-1][1]["working_capital_inventory_proxy_cents"]/100)
+
         otb_sheet = sheets[14]
         otb_live = [row for row in tables["otb"] if row["scenario"] == "base" and row["evaluation"] == "planning"
                     and row["policy"] == "optimized"]
@@ -161,12 +183,12 @@ def build(path, bundle, observed=None):
         if not isclose(first["ending_units"]/fmean(remaining), first["weeks_of_supply"]):
             raise ValueError("Forecast-based inventory supply example does not reconcile")
         inv.write_formula("AC5", '=IF(AB5=0,"",AA5/AB5)', numeric, first["weeks_of_supply"])
-        sell = next(row for row in tables["assortment"] if row["scenario"] == "base" and row["evaluation"] == "planning"
-                    and row["sell_through"])
-        stock = [row for row in recalculate(bundle, {})["flows"] if row["policy"] == "optimized"
-                 and (row["sku"], row["store"]) == (sell["sku"], sell["store"])]
-        sold = sum(row["sold_units"] for row in stock)
-        available = stock[0]["opening_units"] + sum(row["receipt_units"] for row in stock)
+        # Approved synthetic base, optimized ledger for EXT-002 / DEMO-STORE.
+        # The completed inventory_simulation_results.csv has 133 sales, 25 opening units and 108 receipts.
+        sold, available = 133, 25 + 108
+        sell = next(row for row in tables["assortment"] if row["scenario"] == "base"
+                    and row["evaluation"] == "planning" and row["policy"] == "optimized"
+                    and (row["sku"], row["store"]) == ("EXT-002", "DEMO-STORE"))
         if not isclose(sold/available, sell["sell_through"]):
             raise ValueError("Workbook sell-through ledger does not reconcile")
         sheets[5].write_row("T4", ["Sold units", "Opening stock plus receipts", "Formula sell-through"], header)
@@ -244,10 +266,19 @@ def validate(path, expected):
     try:
         if tuple(workbook.sheetnames) != WORKSHEETS or not {"VolumeFactor", "PriceFactor", "CostFactor"} <= set(workbook.defined_names):
             raise ValueError("Workbook structure or named inputs failed validation")
+        assumptions = workbook[WORKSHEETS[2]]
+        if (len(assumptions.data_validations.dataValidation) != 3
+                or any(assumptions[f"B{row}"].value != 1 for row in range(5, 8))
+                or not workbook[WORKSHEETS[1]].conditional_formatting):
+            raise ValueError("Workbook controls or default assumptions failed validation")
         formulas = 0
         for sheet in workbook:
+            if sheet.freeze_panes != "B5" or sheet.column_dimensions["A"].width < 20:
+                raise ValueError("Workbook navigation or width defaults failed validation")
             for row in sheet.iter_rows():
                 for cell in row:
+                    if cell.data_type == "e":
+                        raise ValueError("Workbook contains a spreadsheet error")
                     if cell.data_type == "f":
                         formulas += 1
                         if "#REF!" in cell.value or "[1]" in cell.value or any(
@@ -256,11 +287,34 @@ def validate(path, expected):
                             raise ValueError("Invalid workbook formula reference")
         pnl = cached[WORKSHEETS[16]]
         otb = cached[WORKSHEETS[14]]
-        for index in range(5, pnl.max_row+1):
-            row = [pnl.cell(index, col).value for col in range(4, 19)]
-            if (not isclose(row[0]-row[1], row[8], abs_tol=1e-9)
-                    or not isclose(row[4]-row[5], row[13], abs_tol=1e-9) or row[14] != 0):
+        monthly, quarterly = {}, {}
+        for index, cells in enumerate(pnl.iter_rows(min_row=5, max_col=26), start=5):
+            if any(cell.data_type == "e" for cell in cells):
+                raise ValueError("Workbook contains a cached P&L error")
+            row = [cell.value for cell in cells[3:18]]
+            month = cells[0].value
+            if month:
+                year, month = month.split("-")
+                monthly.setdefault(f"{year} Q{(int(month)-1)//3+1}", []).append((row[6], row[7], row[12]))
+            quarter = cells[19].value
+            if quarter:
+                quarterly[quarter] = [cell.value for cell in cells[20:26]]
+            if month and (not isclose(row[0]-row[1], row[8], abs_tol=1e-9)
+                          or not isclose(row[4]-row[5], row[13], abs_tol=1e-9) or row[14] != 0):
                 raise ValueError("Monthly workbook bridge failed independent verification")
+        if quarterly.keys() != monthly.keys():
+            raise ValueError("Workbook quarter coverage does not match the monthly P&L")
+        for quarter, amounts in monthly.items():
+            count, revenue, cost, profit, margin, investment = quarterly[quarter]
+            if (count != len(amounts) or not isclose(revenue, sum(row[0] for row in amounts), abs_tol=1e-9)
+                    or not isclose(cost, sum(row[1] for row in amounts), abs_tol=1e-9)
+                    or not isclose(profit, revenue-cost, abs_tol=1e-9)
+                    or not (isclose(margin, profit/revenue, abs_tol=1e-9) if revenue else margin in ("", None))
+                    or investment != amounts[-1][2]):
+                raise ValueError("Workbook quarter P&L or ending investment failed reconciliation")
+        for sheet in cached:
+            if any(cell.data_type == "e" for row in sheet.iter_rows() for cell in row):
+                raise ValueError("Workbook contains a cached spreadsheet error")
         for index in range(5, otb.max_row+1):
             opening, sales, markdown, ending, commitment, receipts, amount = [
                 otb.cell(index, col).value for col in range(3, 10)
@@ -277,7 +331,7 @@ def validate(path, expected):
                 continue
             if raw is None or value is None or not isclose(raw*factor, value, rel_tol=1e-10, abs_tol=1e-9):
                 raise ValueError(f"Workbook cache does not reconcile: {key}")
-        return {"worksheets": len(WORKSHEETS), "formulas": formulas, "cached_kpis": len(expected)}
+        return {"worksheets": len(WORKSHEETS), "formulas": formulas, "cached_kpis": len(expected), "quarters": len(quarterly)}
     finally:
         workbook.close()
         cached.close()

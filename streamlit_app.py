@@ -125,9 +125,13 @@ def overview(tables):
 
 def forecast_page(tables):
     forecast = tables["forecast"]
+    if not forecast:
+        st.info("Synthetic forecast rows are unavailable.")
+        return
     keys = sorted({(row["series_key"], row["store_key"]) for row in forecast})
     key = st.sidebar.selectbox("Product and store", keys, format_func=lambda item: " / ".join(item))
-    horizon = st.sidebar.selectbox("Horizon (weeks)", [4, 8, 12], index=2)
+    horizons = sorted({row["horizon_weeks"] for row in forecast if (row["series_key"], row["store_key"]) == key})
+    horizon = st.sidebar.selectbox("Horizon (weeks)", horizons, index=len(horizons)-1)
     selected = [row for row in forecast if (row["series_key"], row["store_key"]) == key and row["horizon_weeks"] == horizon]
     selected.sort(key=lambda row: row["target_week"])
     figure = go.Figure()
@@ -141,9 +145,9 @@ def forecast_page(tables):
         st.caption("Calibrated prediction bounds are unavailable for this selection.")
     figure.add_scatter(x=dates, y=[row["prediction"] for row in selected], mode="lines+markers",
                        name="Forward forecast", line={"color": SAGE, "width": 3})
-    polished(figure, "Weekly observed-sales forecast", "Units")
+    polished(figure, "Weekly synthetic sales forecast", "Units")
     table(selected, ["target_week", "model", "prediction", "lower", "upper", "interval_status"])
-    approved_download("forecast", selected, ["series_key", "store_key", "target_week", "prediction", "lower", "upper"])
+    approved_download("forecast", selected, ["series_key", "store_key", "horizon_weeks", "target_week", "prediction", "lower", "upper", "interval_status"])
 
 
 def simulator(bundle):
@@ -182,20 +186,24 @@ def simulator(bundle):
         st.json({"changes": settings, "effective_limits": result["settings"]})
 
 
-def main():
+def main(*, allow_private=True):
     try:
         bundle = public_data()
     except (OSError, ValueError, KeyError) as error:
         st.error(f"The approved synthetic bundle could not be loaded. {error}")
         st.stop()
-    private_path = os.environ.get("PHASE6_PRIVATE_DATA")
+    private_path = os.environ.get("PHASE6_PRIVATE_DATA") if allow_private else None
     observed = None
     if private_path:
-        value = read_json(Path(private_path))
-        if value.get("data_class") != "PRIVATE_LOCAL" or value.get("public_export") is not False:
-            st.error("The explicitly configured private dataset failed validation.")
+        try:
+            value = read_json(Path(private_path))
+            if (value.get("data_class") != "PRIVATE_LOCAL" or value.get("public_export") is not False
+                    or not isinstance(value.get("observed"), list)):
+                raise ValueError("Invalid private dataset")
+            observed = value["observed"]
+        except (OSError, ValueError):
+            st.error("The configured private extract is unavailable or failed validation.")
             st.stop()
-        observed = value["observed"]
     tables = bundle["tables"]
     st.sidebar.title("Luxury Merchandising")
     page = st.sidebar.radio("Navigation", PAGES)

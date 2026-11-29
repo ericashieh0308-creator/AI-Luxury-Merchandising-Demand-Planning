@@ -96,6 +96,10 @@ def test_excel_has_auditable_formulas_and_native_objects(products):
         assert len(workbook.sheetnames) == 20
         assert len(workbook["03_Planning_Assumptions"].data_validations.dataValidation) == 3
         assert "VolumeFactor" in workbook["17_Commercial_PnL"]["J5"].value
+        pnl = workbook["17_Commercial_PnL"]
+        assert pnl["T5"].value == "2025 Q3" and pnl["T6"].value == "2025 Q4"
+        assert pnl["V5"].value == "=SUM(J5:J5)" and pnl["V6"].value == "=SUM(J6:J7)"
+        assert pnl["Z6"].value == "=P7"
         assert workbook["06_ABC_XYZ_Analysis"]["V5"].value == '=IF(U5=0,"",T5/U5)'
         assert workbook["18_Scenario_Analysis"]["W5"].value == "=U5-V5"
         assert workbook["02_Executive_Dashboard"]._charts

@@ -1,47 +1,63 @@
 # AI-Assisted Luxury Merchandising & Demand Planning
 
-Phase 1 defines the data and decision architecture for SKU-level demand planning, replenishment and merchandise finance. It includes a deterministic synthetic demo, a transaction quality gate, a SQLite sales model and a local cosmetics CSV profiler. The planning specifications cover the forecasting, optimization and decision workflows.
+**Integrated Commercial Planning & Predictive Analytics Work Sample**
 
-All demo transactions are fictional. Beauty and luxury retailers inform the industry context only. The project has no affiliation with them and uses no proprietary company data.
+Erica Hsieh (Ya-Cheng Hsieh) · M.S. in Management & Analytics, New York University
+
+How should a retail planner prioritize weekly purchases when sales are intermittent, supplier constraints limit the order, and finance must approve the inventory commitment? This independent portfolio connects data quality, SKU-store forecasting, replenishment, constrained buying, and open-to-buy in one decision workflow.
+
+[Executive Decision Brief](portfolio/final/Executive_Decision_Brief.pdf) · [Integrated Work Sample](portfolio/final/Integrated_Commercial_Planning_Work_Sample.pdf) · [Full Portfolio Index](portfolio/final/README.md)
+
+## Decision evidence
+
+| Matched synthetic holdout policy | Fill rate | Relevant cost |
+|---|---:|---:|
+| Baseline | 73.0% | $948.95 |
+| Forecast-driven | 79.9% | $722.63 |
+| Optimized | 79.9% | $722.63 |
+
+Forecast-driven and optimized tied. Both increased simulated fill rate by 6.9 percentage points and reduced relevant cost by 23.8% versus baseline. The **separate forward base plan** modeled **58.3% gross margin** and **$865.00 ending inventory investment**.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A["Independent source domains"] --> B["Schema checks and reconciled SQLite snapshots"]
+    B --> C["Private observed descriptive analysis"]
+    D["Approved synthetic inputs"] --> E["Rolling-origin forecasts and holdout"]
+    E --> F["Inventory simulation and constrained buying"]
+    F --> G["P&L, open-to-buy, and scenario review"]
+    G --> H["Excel, Power BI, Streamlit, and PDF exhibits"]
+    H --> I["Evidence-linked actions and human approval"]
+```
+
+The platform supports ABC-XYZ segmentation, intermittent demand profiling, safety stock, reorder decisions, matched policy evaluation, and deterministic Copilot responses with evidence references. The stack includes Python 3.12, SQLite and SQL, Excel formulas and named assumptions, PBIP/PBIR/TMDL and DAX, Plotly, and Streamlit.
+
+## Explore the deliverables
+
+| Deliverable | What to review |
+|---|---|
+| [Portfolio PDFs](portfolio/final/README.md) | A 15-page work sample, two-page decision brief, and three one-page role briefs. The PDFs include programmatically generated analytical exhibits. |
+| [20-sheet Excel model](docs/phase-6-handoff.md) | Reconciled KPI caches, editable assumptions, monthly and quarterly P&L, and open-to-buy bridges. |
+| [12-page Power BI project](docs/phase-6-2-power-bi-dashboard.md) | Executive KPIs, forecast and assortment evidence, inventory decisions, and 16 DAX measures. |
+| [11-page Streamlit app](portfolio/final/demo/demo-and-deployment.md) | Public synthetic demo, scenario recalculation, downloads, and evidence-grounded Copilot. |
+| [Career materials](portfolio/final/README.md#career-and-demonstration-materials) | Tailored resume bullets, interview questions, demo script, and LinkedIn copy. |
 
 ## Run locally
 
-From the repository root in Windows PowerShell (the Python Launcher requires Python 3.12 installed):
+Use Python 3.12 in an isolated environment.
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m scripts.validate_demo
-Get-Content output/demo-quality.json
+```text
+python -m pip install -r requirements.txt
+python -m streamlit run streamlit_public.py
 ```
 
-The equivalent POSIX commands use `python3.12 -m venv .venv` and `.venv/bin/python` for each Python command. In PyCharm, select the existing virtual environment under `.venv` and run modules from the repository root. The synthetic run requires no network or credentials after setup.
+Install `requirements-portfolio.txt` and run `python -m scripts.finalize_portfolio` to verify the release and build missing presentation artifacts. For the full test suite, also install `requirements-dev.txt` and `requirements-parquet.txt`, then run `python -m pytest -q`. See the [release checklist](portfolio/final/evidence/release-checklist.md) and [Community Cloud guide](portfolio/final/demo/demo-and-deployment.md).
 
-- [Phase 1 handoff](docs/phase-1-handoff.md) and [acceptance criteria](docs/acceptance-criteria.md)
-- [Project charter](docs/project-charter.md), [business requirements](docs/business-requirements.md) and [roadmap](docs/development-roadmap.md)
-- [Architecture](docs/system-architecture.md), [data dictionary](docs/data-dictionary.md), [dataset evaluation](docs/data-source-evaluation.md) and [governance](docs/data-governance.md)
-- [Forecasting](docs/forecasting-methodology.md), [merchandising](docs/merchandising-methodology.md), [inventory](docs/inventory-methodology.md), [finance](docs/financial-planning-methodology.md) and [optimization](docs/optimization-methodology.md)
-- [Copilot governance](docs/ai-governance.md), [deliverable specification](docs/dashboard-specification.md) and [validation strategy](docs/validation-strategy.md)
+## Provenance and limitations
 
-## Enterprise data engineering
+Public exhibits contain approved synthetic records. In a previous local run, the author reported 491,857 accepted private Extended Retail records from December 31, 2023 through April 20, 2026. That run completed 24 synthetic forecast experiments and zero observed-source forecast experiments. Actual-source forecast eligibility, CSV/Parquet equivalence, source semantics, and verified inventory aging remain open.
 
-Phase 2 adds fashion sales and stock-interval ingestion, streaming beauty event ingestion from CSV or ZIP, source reconciliation, commercial KPIs and forecast-readiness diagnostics. Fashion, beauty and the synthetic demo use independent data domains.
+The author opened the Phase 6.2 Power BI project and visually reviewed Executive Overview and Forecast Performance. Full native Power BI refresh and interaction testing and native Excel recalculation remain pending. This independent project has no retailer affiliation or claim of business adoption.
 
-On Windows run `.\scripts\run_phase2.ps1 -Fixture` for the synthetic enterprise workflow or `.\scripts\run_phase2.ps1` for authorized local inputs. The workflow performs schema and quality checks, builds a private SQLite snapshot and writes machine-readable diagnostics under `output/phase2/`.
-
-- [Phase 2 handoff and expected files](docs/phase-2-handoff.md)
-- [Source-to-target mapping](docs/source-to-target-mapping.md), [lineage](docs/data-lineage.md) and [KPI definitions](docs/kpi-definitions.md)
-
-### Multi-source integration and forecasting readiness
-
-Phase 2.2 adds an independent Extended Retail ingestion path with CSV and optional Parquet comparison, five separated domains, intermittent sales diagnostics, and a temporal feature registry. Run `python -m scripts.ingest_phase22 --fixture` for the fictional end-to-end workflow. [Windows workflow, mapping and validation gates](docs/phase-2-2-handoff.md)
-
-Phase 2.3 defaults to fast core ingestion for Extended Retail and Fashion. Historical Beauty and Sephora run independently on request. [Fast core command and readiness reports](docs/phase-2-3-handoff.md)
-
-Phase 2.4 and Phase 3 reuse a validated core snapshot for return evidence, weekly readiness diagnostics, and controlled forecasting experiments. [Windows workflow and forecast data contract](docs/phase-3-handoff.md)
-
-Phases 4 and 5 add private commercial analysis, synthetic inventory simulations, constrained purchasing, financial planning, and an evidence-grounded Planning Copilot. [Planning and reporting workflow](docs/phase-4-5-handoff.md)
-
-Phase 6 delivers a 20-sheet Excel model, 12-page Power BI project, and 11-page Streamlit app. The app's default mode uses the approved synthetic bundle and needs no private files or credentials. [Presentation build, local launch, and native verification](docs/phase-6-handoff.md)
+[Data governance](docs/data-governance.md) · [Forecasting methodology](docs/forecasting-methodology.md) · [Financial methodology](docs/financial-planning-methodology.md) · [Optimization methodology](docs/optimization-methodology.md) · [Phase handoffs](docs/development-roadmap.md)
