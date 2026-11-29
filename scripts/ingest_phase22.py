@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
-from src.data.config import ROOT, load_config
+from src.data.config import ROOT, load_config, load_layered_config
 from src.data.integration import run
 from src.data.integration_discovery import discover
 from src.data.integration_fixture import fixture
@@ -19,8 +19,8 @@ from src.data.integration_fixture import fixture
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "config/integration.toml")
-    parser.add_argument("--fashion-config", type=Path, default=ROOT / "config/ingestion.toml")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--fashion-config", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "output/phase22")
     parser.add_argument("--search", action="append", type=Path, default=[])
     parser.add_argument("--downloads", type=Path, default=Path.home() / "Downloads")
@@ -37,8 +37,8 @@ def arguments():
 def main():
     args = arguments()
     try:
-        config = load_config(args.config)
-        fashion = load_config(args.fashion_config)
+        config = load_layered_config(ROOT / "config/integration.toml", args.config)
+        fashion = load_layered_config(ROOT / "config/ingestion.toml", args.fashion_config)
         if args.csv_only and (args.parquet or args.prefer == "parquet"):
             raise ValueError("CSV-only mode cannot be combined with Parquet selection.")
         flags = {"preference": args.prefer, "dry_run": args.dry_run, "csv_only": args.csv_only}
@@ -54,9 +54,7 @@ def main():
             roots = [ROOT / "data", args.downloads, sibling / "data", *args.search]
             explicit = {key: getattr(args, key) for key in ("csv", "parquet", "sales", "inventory", "cosmetics", "catalog")}
             sources = discover(roots, explicit, csv_only=args.csv_only)
-            needs_parquet = sources["parquet"] and (
-                not args.dry_run or args.prefer == "parquet" or not sources["csv"]
-            )
+            needs_parquet = sources["parquet"] is not None
             if needs_parquet and args.install_parquet and find_spec("pyarrow") is None:
                 if sys.prefix == sys.base_prefix:
                     raise ValueError("Install Parquet dependencies in a virtual environment")

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import csv
 from datetime import date
 import re
+from zipfile import BadZipFile
 
 from src.data import beauty_etl, retail_etl
 from src.data.config import ROOT, load_config
@@ -24,7 +25,7 @@ def optional_load(db, quality=None):
     missing = quality.missing.copy() if quality else None
     try:
         yield
-    except (ValueError, UnicodeError, csv.Error, KeyError):
+    except (ValueError, OSError, csv.Error, KeyError, BadZipFile):
         db.execute("ROLLBACK TO optional_feed")
         if quality:
             quality.counts, quality.missing = counts, missing
@@ -36,7 +37,7 @@ def optional_load(db, quality=None):
 def optional_domains(db, sources, fingerprints, phase2, config, stage, provenance, progress):
     results = {}
     quality = Quality(db)
-    fashion = settings(phase2)
+    fashion = settings(phase2) if sources["sales"] or sources["inventory"] else {}
     files = {}
     sequence = 0
     for role in FASHION_FILES:
@@ -57,7 +58,7 @@ def optional_domains(db, sources, fingerprints, phase2, config, stage, provenanc
                 }
                 with open_csv(path, None) as handle:
                     files[role] = retail_etl.ingest(db, handle, sequence, role, cfg, quality)
-        except (ValueError, UnicodeError, csv.Error, KeyError) as error:
+        except (ValueError, OSError, csv.Error, KeyError, BadZipFile) as error:
             files[role] = {"status": "Rejected optional input", "message": str(error)}
             quality.summarize(f"invalid_fashion_{role}_input", "HIGH")
     results["fashion"] = {"status": "Loaded" if any("loaded_records" in item for item in files.values())
@@ -87,7 +88,7 @@ def optional_domains(db, sources, fingerprints, phase2, config, stage, provenanc
                            (sequence, "beauty", "events", name, fingerprints[path], provenance))
                 with open_csv(path, member) as handle:
                     monthly[name] = beauty_etl.ingest(db, handle, sequence, quality)
-        except (ValueError, UnicodeError, csv.Error, KeyError) as error:
+        except (ValueError, OSError, csv.Error, KeyError, BadZipFile) as error:
             monthly[name] = {"status": "Rejected optional input", "message": str(error)}
             quality.summarize("invalid_beauty_month_input", "HIGH")
     usable = sum("loaded_records" in result for result in monthly.values())
@@ -113,7 +114,7 @@ def optional_domains(db, sources, fingerprints, phase2, config, stage, provenanc
     try:
         with optional_load(db):
             results["catalog"] = catalog(db, sources["catalog"], config["catalog"]["columns"])
-    except (ValueError, UnicodeError, csv.Error, KeyError) as error:
+    except (ValueError, OSError, csv.Error, KeyError, BadZipFile) as error:
         results["catalog"] = {"status": "Rejected optional input", "message": str(error)}
         quality.summarize("invalid_catalog_input", "HIGH")
     assumptions = load_config(ROOT / "config/planning_scenarios.toml")

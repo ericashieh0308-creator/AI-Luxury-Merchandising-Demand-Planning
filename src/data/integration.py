@@ -12,8 +12,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from src.data.config import ROOT, load_config
-from src.data.extended_retail import comparison_difference, header_mapping, ingest, records, REQUIRED, select
+from src.data.extended_retail import comparison_difference, ingest, RETURN_POLICIES, select
 from src.data.integration_domains import optional_domains
+from src.data.integration_preflight import extended, optional
 from src.data.pipeline import digest, SCHEMA, write_json
 from src.forecasting.extended_readiness import evaluate, feature_registry
 
@@ -43,32 +44,39 @@ def ensure_private(path):
         raise ValueError("In-repository snapshots must be under the Git-ignored output directory")
 
 
-def source_manifest(sources, selected, other, progress):
+def source_manifest(sources, selected, other, progress, output, dry_run):
     inputs = [(key, path, None, path.stat().st_size)
               for key, path in sources.items() if key != "beauty" and path]
     inputs.extend((name, path, member, size) for name, path, member, size in sources["beauty"])
+    needed = 64 * 1024**2 + 5 * sum(size for *_, size in inputs)
+    existing = next(path for path in (output.resolve(), *output.resolve().parents) if path.exists())
+    free = shutil.disk_usage(existing).free
+    if free < needed:
+        raise ValueError(f"Insufficient free disk space for ingestion. Estimated need: {needed:,} bytes.")
     checksums = {}
     entries = []
     for role, path, member, size in inputs:
-        if path not in checksums:
+        if not dry_run and path not in checksums:
             progress(f"Hashing {path.name}")
             checksums[path] = digest(path)
         entries.append({
-            "role": role, "name": path.name, "member": member, "sha256": checksums[path],
+            "role": role, "name": path.name, "member": member, "sha256": checksums.get(path),
             "checksum_scope": "whole_archive" if member else "file", "uncompressed_bytes": size,
             "extended_retail_role": "selected" if path == selected else "comparison" if path == other else None,
         })
-    return entries, checksums
+    return entries, checksums, {"estimated_required_bytes": needed, "status": "Sufficient"}
 
 
 def commercial_summary(db, profile, config):
     fields = {"revenue", "cogs"}
     verified = (config["commercial_semantics_verified"] and config["grain_verified"]
-                and config["currency"] != "UNKNOWN" and not profile["rejected"] and profile["loaded"]
+                and config["currency"] != "UNKNOWN" and config["return_policy"] != "unverified"
+                and not profile["rejected"] and profile["loaded"]
                 and fields <= profile["mapping"].keys())
     unresolved = db.execute("""SELECT 1 FROM extended_issue WHERE code IN (
         'invalid_revenue','invalid_cogs','currency_unverified_or_mixed','duplicate_business_key',
-        'negative_unverified','assortment_conflict','unit_unverified_or_mixed') LIMIT 1""").fetchone()
+        'negative_unverified','return_policy_unverified','invalid_return_indicator',
+        'assortment_conflict','unit_unverified_or_mixed') LIMIT 1""").fetchone()
     sums = db.execute("""SELECT SUM(revenue),SUM(cogs),COUNT(revenue),COUNT(cogs)
                          FROM extended_observation""").fetchone()
     usable = bool(verified and not unresolved and sums[2] == sums[3] == profile["loaded"])
@@ -95,11 +103,21 @@ def validate(config):
               forecast["min_validation_origins"], forecast["annual_training_weeks"]]
     if not forecast["horizons"] or any(type(value) is not int or value < 1 for value in values):
         raise ValueError("Forecast horizons and thresholds must be positive integers")
-    if not re.fullmatch(r"[A-Z]{3}|UNKNOWN", config["retail"]["currency"]):
+    retail = config["retail"]
+    if retail["return_policy"] not in RETURN_POLICIES:
+        raise ValueError("Unsupported return_policy")
+    for key in ("grain_verified", "panel_coverage_verified", "historical_inventory_verified",
+                "commercial_semantics_verified", "discount_rate_is_percent"):
+        if key in retail and type(retail[key]) is not bool:
+            raise ValueError(f"retail.{key} must be a TOML boolean.")
+    if "date_formats" in retail and (not isinstance(retail["date_formats"], list)
+            or not retail["date_formats"] or any(not isinstance(item, str) or not item for item in retail["date_formats"])):
+        raise ValueError("retail.date_formats must be a nonempty TOML array of date formats.")
+    if not re.fullmatch(r"[A-Z]{3}|UNKNOWN", retail["currency"]):
         raise ValueError("Configure an ISO currency code or UNKNOWN")
 
 
-def exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress, format_policy):
+def exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress, format_policy, preflight):
     db.executescript(SCHEMA.read_text(encoding="utf-8"))
     db.executescript(MIGRATION.read_text(encoding="utf-8"))
     db.execute("PRAGMA temp_store=FILE")
@@ -109,11 +127,25 @@ def exchange(db, sources, selected, other, checksums, config, phase2, staging, p
         if difference is not None:
             raise ValueError(f"CSV and Parquet are not equivalent under the source comparison contract. {difference}")
     progress(f"Loading Extended Retail from {selected.name}")
-    profile, reconciliation = ingest(db, selected, config["retail"])
+    contract = preflight["primary"]
+    profile, reconciliation = ingest(db, selected, config["retail"], (contract["mapping"], contract["schema_profile"]))
     profile["format_comparison"] = format_policy["comparison_status"]
     if not reconciliation["balanced"]:
         raise ValueError("Extended Retail source-to-database reconciliation failed")
     domains, optional_issues = optional_domains(db, sources, checksums, phase2, config, staging, provenance, progress)
+    rejected = {key: finding for key, finding in preflight["optional"].items() if "status" in finding}
+    for role, finding in rejected.items():
+        if role in {"sales", "inventory"}:
+            domains["fashion"]["files"][role] = finding
+            if domains["fashion"]["status"] == "Unavailable":
+                domains["fashion"]["status"] = "No usable input"
+        elif role in {"catalog", "beauty"}:
+            domains[role].update(finding)
+        else:
+            domains["beauty"]["files"][role] = finding
+            if domains["beauty"]["status"] == "Unavailable":
+                domains["beauty"]["status"] = "Partial or invalid"
+    write_json(staging / "ingestion_preflight.json", preflight)
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("Data relationships failed SQLite foreign key validation")
     if any(digest(path) != value for path, value in checksums.items()):
@@ -146,7 +178,7 @@ def exchange(db, sources, selected, other, checksums, config, phase2, staging, p
     write_json(staging / "source_profile.json", {**context, "extended_retail": profile, "other_domains": domains})
     write_json(staging / "data_quality_report.json", {
         **context, "extended_retail": issues, "related_domains": optional_issues,
-        "foreign_keys_valid": True,
+        "foreign_keys_valid": True, "optional_preflight_failures": rejected,
         "readiness_blocks": sorted({item["reason"] for item in ready if item["reason"]}),
         "catalog_exceptions": {key: catalog_result[key] for key in (
             "rejected", "invalid_prices", "duplicate_candidates"
@@ -200,21 +232,30 @@ def run(sources, config, phase2, output, *, preference="csv", dry_run=False, csv
             discrepancy="The reported CSV/Parquet discrepancy remains unresolved. The alternate was excluded from discovery and comparison for this run.",
         )
     ensure_private(output)
-    inputs, checksums = source_manifest(sources, selected, other, progress)
+    progress("Checking source formats, effective configuration, and available disk space")
+    primary = extended(selected, config["retail"])
+    if not primary["sampled_records"]:
+        raise ValueError("Extended Retail is empty. Verify the selected source file.")
+    if primary["warnings"].get("invalid_or_missing_observation_date") == primary["sampled_records"]:
+        raise ValueError("No observation dates in the preflight sample could be parsed. Verify the source date format.")
+    if primary["warnings"]:
+        progress(f"Extended Retail sample warnings: {json.dumps(primary['warnings'], sort_keys=True)}")
+    alternate = extended(other, config["retail"]) if other else None
+    sources, optional_results = optional(sources, config, phase2)
+    inputs, checksums, disk = source_manifest(sources, selected, other, progress, output, dry_run)
+    preflight = {"primary": primary, "alternate": alternate, "optional": optional_results, "disk": disk}
+    for label, finding in optional_results.items():
+        if "status" in finding:
+            progress(f"Optional input {label}: {finding['message']}")
     if dry_run:
-        # Primary schema inspection for the selected format. No analytical outputs are written.
-        with records(selected) as (headers, _):
-            mapping = header_mapping(headers, config["retail"]["columns"], REQUIRED)
-        return {"inputs": inputs, "selected_headers": headers, "mapping": mapping,
-                "equivalence": format_policy["comparison_status"], "extended_retail_input_policy": format_policy}
+        return {"inputs": inputs, "selected_headers": primary["headers"], "mapping": primary["mapping"],
+                "equivalence": format_policy["comparison_status"], "extended_retail_input_policy": format_policy,
+                "preflight": preflight}
     output.mkdir(parents=True, exist_ok=True)
-    needed = 64 * 1024**2 + 5 * sum(entry["uncompressed_bytes"] for entry in inputs)
-    if shutil.disk_usage(output).free < needed:
-        raise ValueError(f"Insufficient free disk space for ingestion. Estimated need: {needed:,} bytes.")
     paths = [SCHEMA, MIGRATION, *sorted((ROOT / "src").rglob("*.py")),
-             ROOT / "config/sources.toml", ROOT / "config/planning_scenarios.toml"]
+             ROOT / "config/sources.toml", ROOT / "config/planning_scenarios.toml", ROOT / "config/integration.toml"]
     identity = {"inputs": inputs, "config": config, "phase2": phase2, "input_provenance": provenance,
-                "extended_retail_input_policy": format_policy,
+                "extended_retail_input_policy": format_policy, "preflight": preflight,
                 "implementation_sha256": sha256("".join(digest(path) for path in paths).encode()).hexdigest()}
     identity = json.loads(json.dumps(identity, default=str))
     key = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -226,7 +267,7 @@ def run(sources, config, phase2, output, *, preference="csv", dry_run=False, csv
         staging = Path(work) / "snapshot"
         staging.mkdir()
         with closing(sqlite3.connect(staging / "integration.sqlite")) as db, db:
-            exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress, format_policy)
+            exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress, format_policy, preflight)
         write_json(staging / "manifest.json", identity | {"snapshot": key, "public_export": False})
         try:
             staging.rename(target)

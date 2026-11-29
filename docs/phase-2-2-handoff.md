@@ -2,15 +2,15 @@
 
 ## Run on Windows
 
-From the existing development branch checkout, run this PowerShell command. It stops if the branch differs or the worktree has local changes. The update accepts only a fast-forward.
+From the existing development branch checkout, run the following PowerShell command for production CSV ingestion. It stops for local changes except the known untracked local configuration file. The fast-forward merge also refuses to overwrite ignored files.
 
 ```powershell
-if ((git branch --show-current) -ne 'build/merchandising-demand-intelligence' -or (git status --porcelain)) { throw 'Use a clean checkout of the development branch.' }; git pull --ff-only origin build/merchandising-demand-intelligence; if ($LASTEXITCODE -ne 0) { throw 'Update failed. Resolve Git status before running ingestion.' }; .\scripts\run_phase22.ps1
+if ((git branch --show-current) -ne 'build/merchandising-demand-intelligence' -or (git status --porcelain | Where-Object { $_ -ne '?? config/integration.local.toml' })) { throw 'Use the development branch and resolve other local changes first.' }; git fetch origin build/merchandising-demand-intelligence; if ($LASTEXITCODE -ne 0) { throw 'Fetch failed.' }; git merge --ff-only --no-overwrite-ignore FETCH_HEAD; if ($LASTEXITCODE -ne 0) { throw 'Fast-forward update failed. Local files were preserved.' }; .\scripts\run_phase22.ps1 -CsvOnly
 ```
 
-The script checks the Windows Downloads known folder, this repository's `data/`, and a sibling `Luxury-Beauty-Commercial-Intelligence/data/`. It also accepts `-Search`, `-Downloads`, and explicit file paths through `-Csv`, `-Parquet`, `-Sales`, `-Inventory`, `-Cosmetics`, and `-Catalog`. Explicit paths resolve ambiguous downloads. Original files are read in place. Supply `-DryRun` to inspect selected headers, mappings and SHA-256 values. An unmapped primary schema reports the available headers. Supply `-Fixture` to run with fictional inputs and no downloads.
+The script checks the Windows Downloads known folder, this repository's `data/`, and a sibling `Luxury-Beauty-Commercial-Intelligence/data/`. It also accepts `-Search`, `-Downloads`, and explicit file paths through `-Csv`, `-Parquet`, `-Sales`, `-Inventory`, `-Cosmetics`, and `-Catalog`. Explicit paths resolve ambiguous downloads. Original files are read in place. Supply `-DryRun` to inspect selected headers, mappings, sample checks, and disk requirements without hashing or writing a snapshot. An unmapped primary schema reports the available headers. Supply `-Fixture` to run with fictional inputs and no downloads.
 
-The wrapper creates or reuses a Python 3.12 virtual environment. When the retail input requires Parquet, it installs the pinned optional reader if missing. The direct Python entry point is `python -m scripts.ingest_phase22`. To enable Parquet for that entry point, install `requirements-parquet.txt` into the same environment. The requested one-command path uses the default mapping. If headers differ, copy the template to ignored `config/integration.local.toml`, map the keys against the actual file, and supply it with `-Config`. Pass `-FashionConfig` for existing verified Phase 2 settings.
+The wrapper creates or reuses a Python 3.12 virtual environment. When the retail input requires Parquet, it installs the pinned optional reader if missing. The direct Python entry point is `python -m scripts.ingest_phase22`. To enable Parquet for that entry point, install `requirements-parquet.txt` into the same environment. The supplied Extended Retail headers and the canonical fixture headers are recognized automatically. An explicitly requested `-Config` file can still override mappings and is merged over the defaults. The known `config/integration.local.toml` file is preserved and remains opt-in. Pass `-FashionConfig` for existing verified Phase 2 settings.
 
 | Domain | Input | Behavior |
 |---|---|---|
@@ -20,7 +20,7 @@ The wrapper creates or reuses a Python 3.12 virtual environment. When the retail
 | Contemporary Beauty | Existing authorized Project 1 catalog export | Auto-discover `sephora_catalog.csv`, `sephora_catalog_2026_11.csv`, or `sephora_november_2026.csv`; use `-Catalog` for other names. Only assortment, price, promotion and attributes are supported. |
 | Synthetic Luxury Planning | Versioned `config/planning_scenarios.toml` | Explicit ASSUMPTION values for lead time, MOQ, budget, open-to-buy, service, carrying cost, launches, promotion, sell-in/out and working capital. |
 
-A valid primary run can complete when optional inputs are missing or have a rejected schema. Automatic discovery stops on ambiguous file matches. Purchases divided by views is an event ratio and can exceed 100%. Customer-level conversion requires verified session or cohort attribution and is not derived here.
+A valid primary run can complete when optional inputs are missing or have a rejected schema. Automatic discovery stops on ambiguous primary file matches. Ambiguous or unreadable optional inputs are reported independently. Purchases divided by views is an event ratio and can exceed 100%. Customer-level conversion requires verified session or cohort attribution and is not derived here.
 
 ## Source mapping and controls
 
@@ -46,4 +46,12 @@ Phase 3 can use synthetic fixtures to design experiments. Real-source model elig
 
 Strict comparison remains the default when both formats are discovered. A mismatch reports differing column names, malformed structure, differing row counts, or differing normalized values. For equal-count value mismatches, inspect null representation, date formatting, precision, and substantive values. The comparison does not infer which difference caused the mismatch.
 
-When a known discrepancy remains unresolved and CSV is authoritative for this run, append `-CsvOnly` to the Windows command above. The equivalent Python flag is `--csv-only`. The run requires a CSV and excludes Extended Retail Parquet from discovery, hashing, and comparison. Optional Fashion, Historical Beauty, and Sephora inputs remain available. The source governance report and manifest record the selected file and unresolved comparison. Both originals stay in place.
+The Windows command above uses `-CsvOnly` and records the reported discrepancy as unresolved. The equivalent Python flag is `--csv-only`. The run requires a CSV and excludes Extended Retail Parquet from discovery, hashing, and comparison. Optional Fashion, Historical Beauty, and Sephora inputs remain available. The source governance report and manifest record the selected file and unresolved comparison. Both originals stay in place.
+
+## Production schema preflight
+
+Before hashing, ingestion validates the effective configuration, resolves source headers, reads up to 64 records per available input, and checks the disk estimate. The report records encoding, null tokens, and sample warnings for dates, numeric fields, and indicators. Structural failures block the primary source or exclude only the affected optional input. The full load still validates and reconciles all accepted records. Preflight samples do not certify an entire file.
+
+The production profile maps `TXN_DT`, `PRODUCT_NO`, `STORE`, and `QTY_SOLD` to the required fields. It also recognizes the supplied hierarchy, financial, stock, and time-dependent fields. Identifiers retain their original text, including leading zeroes. Unambiguous date, numeric, and indicator formats are accepted while original fields remain in the private snapshot. Unverified discount rates are retained in raw fields. Return flags are profiled without assigning a signed accounting policy. Currency, stock timing, and panel semantics remain unverified by default. Historical feature and publication restrictions continue to apply.
+
+The previous CLI only loaded the local file when passed explicitly. An explicit override replaced the whole configuration, and the TOML reader did not accept a UTF-8 BOM. These are reproducible failure modes. The exact contents of the user's local override were unavailable. An explicit partial override now layers over the default configuration and accepts a UTF-8 BOM.

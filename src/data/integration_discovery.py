@@ -32,21 +32,39 @@ def discover(roots, explicit=None, *, csv_only=False):
     for root in roots:
         if root.is_dir():
             root_files.update(path for path in root.rglob("*") if path.is_file())
-    found = {}
-    for key, name in NAMES.items():
-        if csv_only and key == "parquet":
-            found[key] = None
-        elif explicit.get(key):
-            found[key] = identity(explicit[key], {Path(name).suffix})
-        else:
-            found[key] = one((path for path in root_files if path.name.casefold() == name.casefold()), name)
-    if explicit.get("catalog"):
-        found["catalog"] = identity(explicit["catalog"], {".csv", ".parquet"})
-    else:
-        found["catalog"] = one((path for path in root_files if path.name.casefold() in CATALOG_NAMES), "Sephora catalog")
+    found, failures = {}, {}
 
+    def resolve(key, name, suffixes):
+        if explicit.get(key):
+            return identity(explicit[key], suffixes)
+        names = {name} if isinstance(name, str) else name
+        return one((path for path in root_files if path.name.casefold() in names), key)
+
+    for key, name in NAMES.items():
+        try:
+            found[key] = None if csv_only and key == "parquet" else resolve(key, name, {Path(name).suffix})
+        except (ValueError, OSError) as error:
+            if key in {"csv", "parquet"}:
+                raise
+            found[key] = None
+            failures[key] = {"status": "Rejected optional input", "message": str(error)}
+    try:
+        found["catalog"] = resolve("catalog", CATALOG_NAMES, {".csv", ".parquet"})
+    except (ValueError, OSError) as error:
+        found["catalog"] = None
+        failures["catalog"] = {"status": "Rejected optional input", "message": str(error)}
+    try:
+        found["beauty"] = discover_beauty(root_files, explicit.get("cosmetics"))
+    except (ValueError, OSError, BadZipFile) as error:
+        found["beauty"] = []
+        failures["beauty"] = {"status": "Rejected optional input", "message": str(error)}
+    if failures:
+        found["discovery_failures"] = failures
+    return found
+
+
+def discover_beauty(root_files, beauty):
     # An explicit archive or directory takes precedence over automatic discovery.
-    beauty = explicit.get("cosmetics")
     if beauty and beauty.is_file():
         beauty_files = {identity(beauty, {".zip"})}
     elif beauty and beauty.is_dir():
@@ -71,8 +89,6 @@ def discover(roots, explicit=None, *, csv_only=False):
     if beauty and not archive and not all(monthly.values()):
         raise ValueError("Explicit Cosmetics source must contain all five expected monthly files")
     if archive:
-        found["beauty"] = [(name, archive, archives[archive][name].filename, archives[archive][name].file_size)
-                           for name in MONTHS]
-    else:
-        found["beauty"] = [(name, path, None, path.stat().st_size) for name, path in monthly.items() if path]
-    return found
+        return [(name, archive, archives[archive][name].filename, archives[archive][name].file_size)
+                for name in MONTHS]
+    return [(name, path, None, path.stat().st_size) for name, path in monthly.items() if path]

@@ -107,7 +107,7 @@ def _panel_sql(level):
           SUM(CASE WHEN records=1 AND state='potential_stockout_zero' THEN 1 ELSE 0 END),
           SUM(CASE WHEN records=1 AND state='out_of_assortment' THEN 1 ELSE 0 END),
           SUM(CASE WHEN records=1 AND state='return_or_negative' THEN 1 ELSE 0 END),
-          SUM(CASE WHEN records>1 OR state IN ('missing_units','invalid_units','negative_unverified','assortment_conflict','unit_conflict') THEN 1 ELSE 0 END),
+          SUM(CASE WHEN records>1 OR state IN ('missing_units','invalid_units','negative_unverified','return_policy_unverified','invalid_return_indicator','assortment_conflict','unit_conflict') THEN 1 ELSE 0 END),
           SUM(CASE WHEN records=1 AND active=1 THEN 1 ELSE 0 END), SUM(units)
         FROM pair_days d JOIN roster r ON d.key1 IS r.key1 AND d.key2=r.key2
         GROUP BY d.key1,d.key2,d.day ORDER BY d.key1,d.key2,d.day

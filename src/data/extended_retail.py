@@ -9,12 +9,68 @@ from hashlib import sha256
 import json
 import re
 
+from src.data.config import ROOT, load_config
 from src.data.master import member
 from src.data.retail import MONEY_SCALE, number, parse_date
 
 REQUIRED = {"day", "sku", "store", "units"}
 OPTIONAL_NUMBERS = {"revenue", "cogs", "discount", "discount_rate", "inventory"}
 RETURN_POLICIES = {"unverified", "signed_net", "nonnegative"}
+
+
+PRODUCTION_COLUMNS = dict(zip(
+    """day store sku division category subcategory segment return_indicator units revenue cogs
+    discount discount_rate inventory anomaly stock_unit_cost stock_unit_price latest_inventory stock_status
+    sales_type last_replenishment last_sale days_since_receipt days_since_sale discontinued""".split(),
+    """TXN_DT STORE PRODUCT_NO PRODUCT_DIVISION PRODUCT_CATEGORY PRODUCT_SUBCATEGORY PRODUCT_SEGMENT
+    IS_RETURN QTY_SOLD SALES_AMT COGS DSC_AMT DISCOUNT_PCT QTY_ON_HAND IS_AUDIT_ANOMALY
+    STOCK_UNIT_COST_PRICE STOCK_UNIT_SELLING_PRICE LATEST_OH_QTY STOCK_STATUS SALES_TYPE
+    LAST_RCPT_DT LAST_SOLD_DT DAYS_SINCE_RECEIPT DAYS_SINCE_SALE IS_PHASING_OUT""".split(), strict=True,
+))
+NULLS = {"", "null", "none", "na", "n/a", "nan", r"\n"}
+FLAGS = {"true": 1, "yes": 1, "1": 1, "1.0": 1, "y": 1, "t": 1,
+         "false": 0, "no": 0, "0": 0, "0.0": 0, "n": 0, "f": 0}
+
+
+def resolved_columns(headers, configured):
+    """Resolve the known retail profile and overlay intentional column overrides."""
+    if not isinstance(configured, dict) or any(not isinstance(name, str) or not name.strip()
+                                                for name in configured.values()):
+        raise ValueError("retail.columns must map canonical fields to nonempty source header names.")
+    names = {name.strip().casefold(): name for name in headers}
+    if len(names) != len(headers):
+        raise ValueError("Duplicate source column names after trimming and case normalization.")
+    defaults = load_config(ROOT / "config/integration.toml")["retail"]["columns"]
+    overrides = {key: value for key, value in configured.items() if defaults.get(key) != value}
+    production_candidates = PRODUCTION_COLUMNS | overrides
+    production = (
+        any(PRODUCTION_COLUMNS[key].casefold() in names for key in ("day", "sku", "units"))
+        and all(production_candidates[key].strip().casefold() in names for key in REQUIRED)
+    )
+    base = PRODUCTION_COLUMNS if production else defaults
+    candidates = base | overrides
+    mapping = header_mapping(
+        headers, {key: names.get(name.strip().casefold(), name) for key, name in candidates.items()}, REQUIRED,
+    )
+    return mapping, "extended_retail_v1" if production else "canonical_or_configured"
+
+
+def mapped_values(original, mapping):
+    values = {key: original[field].strip() for key, field in mapping.items()}
+    return {key: "" if key not in {"sku", "store"} and value.casefold() in NULLS else value
+            for key, value in values.items()}
+
+
+def retail_number(value, scale=1):
+    # Thousands separators are accepted only with an unambiguous decimal point.
+    if re.fullmatch(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]+", value):
+        value = value.replace(",", "")
+    if len(value) <= 30 and re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[Ee][+-]?[0-9]{1,2}", value):
+        decimal = Decimal(value)
+        if decimal.adjusted() > 12 or (decimal and decimal.adjusted() < -4):
+            raise ValueError("invalid_number")
+        value = format(decimal, "f")
+    return number(value, scale)
 
 
 def source_value(value):
@@ -29,6 +85,16 @@ def source_value(value):
     return str(value)
 
 
+def csv_encoding(path):
+    with path.open("rb") as stream:
+        prefix = stream.read(4)
+    if prefix.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return "utf-32"
+    if prefix.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+    return "utf-8-sig"
+
+
 @contextmanager
 def records(path):
     if path.suffix.lower() == ".parquet":
@@ -41,7 +107,7 @@ def records(path):
             rows = (row for batch in reader.iter_batches(batch_size=8192) for row in batch.to_pylist())
             yield headers, rows
     else:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
+        with path.open(encoding=csv_encoding(path), newline="") as stream:
             reader = csv.DictReader(stream, strict=True)
             yield reader.fieldnames or [], reader
 
@@ -101,7 +167,15 @@ def comparison_difference(db, first, second):
 
 def day_value(value, formats):
     if not formats:
-        return date.fromisoformat(value).isoformat()
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            try:
+                if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T].+", value):
+                    return datetime.fromisoformat(value).date().isoformat()
+            except ValueError:
+                pass
+            return parse_date(value, ["%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y"]).isoformat()
     return parse_date(value, formats).isoformat()
 
 
@@ -119,14 +193,15 @@ def classify(units, active, stock, config):
     return "positive_sales"
 
 
-def ingest(db, path, config):
+def ingest(db, path, config, schema=None):
     if config["return_policy"] not in RETURN_POLICIES:
         raise ValueError("Unsupported return_policy")
     if not re.fullmatch(r"[A-Z]{3}|UNKNOWN", config["currency"]):
         raise ValueError("Configure an ISO currency code or UNKNOWN")
     counts, missing, totals, inventory_counts = Counter(), Counter(), Counter(), Counter()
     with records(path) as (headers, rows):
-        mapping = header_mapping(headers, config["columns"], REQUIRED)
+        mapping, profile = schema or resolved_columns(headers, config["columns"])
+        unknown_discount = profile == "extended_retail_v1" and "discount_rate_is_percent" not in config
         for line, source in enumerate(rows, start=2):
             counts["source_records"] += 1
 
@@ -139,7 +214,7 @@ def ingest(db, path, config):
                 issue("malformed_csv_record")
                 db.execute("INSERT INTO extended_rejected VALUES (?,?)", (line, raw))
                 continue
-            row = {key: original.get(field, "").strip() for key, field in mapping.items()}
+            row = mapped_values(original, mapping)
             missing.update(key for key in mapping if not row[key])
             try:
                 day = day_value(row["day"], config.get("date_formats"))
@@ -152,17 +227,24 @@ def ingest(db, path, config):
             parsed = {}
             for key in ("units", *sorted(OPTIONAL_NUMBERS)):
                 value = row.get(key)
+                if key == "discount_rate" and unknown_discount:
+                    parsed[key] = None
+                    continue
                 try:
                     rate_scale = 100 if config.get("discount_rate_is_percent") else MONEY_SCALE
                     scale = rate_scale if key == "discount_rate" else MONEY_SCALE
-                    parsed[key] = number(value, 1 if key in {"units", "inventory"} else scale) if value else None
+                    parsed[key] = retail_number(value, 1 if key in {"units", "inventory"} else scale) if value else None
                 except ValueError:
                     parsed[key] = None
                     issue(f"invalid_{key}")
-            flags = {"true": 1, "yes": 1, "1": 1, "false": 0, "no": 0, "0": 0}
-            active = flags.get(row.get("active", "").casefold())
-            if active is None and row.get("active"):
-                issue("invalid_active_assortment")
+            active = FLAGS.get(row.get("active", "").casefold())
+            for key in ("active", "return_indicator", "anomaly", "discontinued"):
+                if row.get(key) and row[key].casefold() not in FLAGS:
+                    issue(f"invalid_{key}_indicator")
+            if parsed["inventory"] is None:
+                inventory_counts["inventory_unknown"] += 1
+            elif parsed["inventory"] == 0:
+                inventory_counts["reported_zero_inventory"] += 1
             if parsed["inventory"] is None:
                 inventory_counts["inventory_unknown"] += 1
             elif parsed["inventory"] == 0:
@@ -187,11 +269,15 @@ def ingest(db, path, config):
             state = classify(units, active, parsed["inventory"], config)
             if state == "missing_units" and row.get("units"):
                 state = "invalid_units"
+            if FLAGS.get(row.get("return_indicator", "").casefold()) == 1:
+                state = "return_or_negative" if config["return_policy"] == "signed_net" else "return_policy_unverified"
+            if row.get("return_indicator") and row["return_indicator"].casefold() not in FLAGS:
+                state = "invalid_return_indicator"
             if unit_mismatch:
                 state = "unit_conflict"
             if state in {"negative_unverified", "assortment_conflict"}:
                 issue(state)
-            if row.get("anomaly", "").casefold() in {"true", "yes", "1"}:
+            if FLAGS.get(row.get("anomaly", "").casefold()) == 1:
                 issue("source_inventory_anomaly", "MEDIUM")
             for key in ("last_sale", "last_replenishment"):
                 if row.get(key):
@@ -226,7 +312,7 @@ def ingest(db, path, config):
         totals[key] for key in ("units", "revenue", "cogs")
     ]
     return {
-        "source_headers": headers, "mapping": mapping, "record_states": {key: value for key, value in counts.items() if key != "source_records"},
+        "source_headers": headers, "schema_profile": profile, "discount_rate_convention_unverified": unknown_discount, "mapping": mapping, "record_states": {key: value for key, value in counts.items() if key != "source_records"},
         "missing_values": dict(missing), "unavailable_fields": sorted(config["columns"].keys() - mapping.keys()),
         "source_records": counts["source_records"], "inventory_profile": dict(inventory_counts),
         "loaded": loaded, "rejected": rejected, "first": first, "last": last,
