@@ -43,3 +43,5 @@ Phase 2.3 defaults to fast core ingestion for Extended Retail and Fashion. Histo
 Phase 2.4 and Phase 3 reuse a validated core snapshot for return evidence, weekly readiness diagnostics, and controlled forecasting experiments. [Windows workflow and forecast data contract](docs/phase-3-handoff.md)
 
 Phases 4 and 5 add private commercial analysis, synthetic inventory simulations, constrained purchasing, financial planning, and an evidence-grounded Planning Copilot. [Planning and reporting workflow](docs/phase-4-5-handoff.md)
+
+Phase 6 delivers a 20-sheet Excel model, 12-page Power BI project, and 11-page Streamlit app. The app's default mode uses the approved synthetic bundle and needs no private files or credentials. [Presentation build, local launch, and native verification](docs/phase-6-handoff.md)

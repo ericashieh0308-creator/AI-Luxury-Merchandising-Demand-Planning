@@ -1,0 +1,2 @@
+# The public manifest verifies the exact bytes on all platforms.
+dashboard/streamlit/demo/*.json text eol=lf

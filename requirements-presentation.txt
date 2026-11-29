@@ -1,0 +1,4 @@
+-r requirements.txt
+XlsxWriter==3.2.5
+openpyxl==3.1.5
+jsonschema==4.25.1
