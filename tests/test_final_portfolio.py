@@ -17,7 +17,7 @@ def test_final_public_documents_and_evidence():
     checks = reconcile(bundle["tables"])
     assert len(checks) == 12 and all(row["reconciled"] for row in checks)
     release.verify_metrics(bundle, checks)
-    assert release.review_portfolio(bundle) == 20
+    assert release.review_portfolio(bundle) == 35
     assert release.check_links([ROOT / "README.md", *release.PORTFOLIO.rglob("*.md")]) >= 25
     assert release.publication_audit() > 0
 

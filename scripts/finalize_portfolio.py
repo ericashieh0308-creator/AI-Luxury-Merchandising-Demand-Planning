@@ -21,6 +21,8 @@ PDFS = {
     "role_specific/Commercial_Analytics_and_BI.pdf": 1,
     "role_specific/Commercial_Finance_and_FPA.pdf": 1,
 }
+ULTIMATE_PDFS = {"Erica_Hsieh_Luxury_Merchandising_Demand_Planning_Work_Sample.pdf": 15}
+PUBLIC_REPO_URL = "https://github.com/ericashieh0308-creator/AI-Luxury-Merchandising-Demand-Planning"
 DOCUMENTS = {
     "README.md", "career/resume-bullets.md", "career/linkedin.md", "demo/demo-and-deployment.md",
     "interview/interview-guide.md", "evidence/release-checklist.md",
@@ -96,7 +98,7 @@ def publication_audit():
     return count
 
 
-def inspect_pdf(path, pages):
+def inspect_pdf(path, pages, *, ultimate=False):
     import pymupdf
 
     from scripts.check_language import findings
@@ -108,11 +110,18 @@ def inspect_pdf(path, pages):
             bounds = page.rect
             content = page.get_text("blocks")
             value = page.get_text()
-            if (not content or page.get_links() or len(value) < 300 or LOCAL_PATH.search(value)
+            if (not content or (page.get_links() and not ultimate) or len(value) < 300 or LOCAL_PATH.search(value)
                     or CREDENTIAL.search(value) or list(findings(path.name, value))):
                 raise ValueError(f"Unexpected PDF content in {path.name}, page {page.number+1}")
+            if ultimate:
+                # Author-approved applicant PDF: permit only links to the public project.
+                for link in page.get_links():
+                    if (link.get("kind") != pymupdf.LINK_URI
+                            or not link.get("uri", "").startswith(PUBLIC_REPO_URL)):
+                        raise ValueError(f"Unapproved PDF link in {path.name}, page {page.number+1}")
             for x0, y0, x1, y1, *_ in content:
-                if x0 < 36 or y0 < 28 or x1 > bounds.width-35 or y1 > bounds.height-37:
+                footer = ultimate and y0 >= bounds.height-45 and y1 <= bounds.height-18
+                if x0 < 36 or y0 < 28 or x1 > bounds.width-35 or (y1 > bounds.height-37 and not footer):
                     raise ValueError(f"PDF page text crosses the margins in {path.name}, page {page.number+1}")
             pixmap = page.get_pixmap(matrix=pymupdf.Matrix(0.65, 0.65), alpha=False)
             if pixmap.color_count() < 20:
@@ -155,7 +164,7 @@ def review_portfolio(bundle, *, write=False):
                 "report_source_sha256": digest(ROOT / "scripts/portfolio_report.py")}
     manifest = PORTFOLIO / MANIFEST
     expected = read_json(manifest) if manifest.exists() else {}
-    names = set(PDFS) | DOCUMENTS
+    names = set(PDFS) | set(ULTIMATE_PDFS) | DOCUMENTS
     if write or not manifest.exists() or any(not (PORTFOLIO / item).exists() for item in PDFS):
         with TemporaryDirectory(dir=PORTFOLIO, prefix=".pdf-build-") as folder:
             folder = Path(folder)
@@ -169,7 +178,7 @@ def review_portfolio(bundle, *, write=False):
         "release": "Phase 7 release candidate", "publication_scope": "Approved synthetic analytics and authored documentation",
         "inputs": identity,
         "files": {name: {"sha256": digest(PORTFOLIO / name)} |
-                  ({"pages": PDFS[name]} if name in PDFS else {}) for name in sorted(names)},
+                  ({"pages": (PDFS | ULTIMATE_PDFS)[name]} if name in (PDFS | ULTIMATE_PDFS) else {}) for name in sorted(names)},
     }
     if write or not manifest.exists():
         json_file(manifest, recorded)
@@ -178,7 +187,8 @@ def review_portfolio(bundle, *, write=False):
     actual = {path.relative_to(PORTFOLIO).as_posix() for path in PORTFOLIO.rglob("*") if path.is_file()}
     if actual != names | {MANIFEST}:
         raise ValueError("Unexpected or missing files in the portfolio release directory")
-    return sum(inspect_pdf(PORTFOLIO / name, pages) for name, pages in PDFS.items())
+    return (sum(inspect_pdf(PORTFOLIO / name, pages) for name, pages in PDFS.items())
+            + sum(inspect_pdf(PORTFOLIO / name, pages, ultimate=True) for name, pages in ULTIMATE_PDFS.items()))
 
 
 def main():

@@ -6,7 +6,9 @@ Erica Hsieh (Ya-Cheng Hsieh) · M.S. in Management & Analytics, New York Univers
 
 How should a retail planner prioritize weekly purchases when sales are intermittent, supplier constraints limit the order, and finance must approve the inventory commitment? This independent portfolio connects data quality, SKU-store forecasting, replenishment, constrained buying, and open-to-buy in one decision workflow.
 
-**[Read the 15-page Integrated Commercial Planning Work Sample](portfolio/final/Integrated_Commercial_Planning_Work_Sample.pdf)**
+**[Read the Ultimate 15-page Job Application Work Sample](portfolio/final/Erica_Hsieh_Luxury_Merchandising_Demand_Planning_Work_Sample.pdf)**
+
+[Technical Integrated Work Sample — 15 pages](portfolio/final/Integrated_Commercial_Planning_Work_Sample.pdf) · [Two-page Executive Decision Brief](portfolio/final/Executive_Decision_Brief.pdf)
 
 [Executive Decision Brief](portfolio/final/Executive_Decision_Brief.pdf) · [Role briefs](portfolio/final/README.md#role-briefs) · [Architecture](#architecture) · [Methods](#methods-and-governance) · [Interactive demo](portfolio/final/demo/demo-and-deployment.md)
 
