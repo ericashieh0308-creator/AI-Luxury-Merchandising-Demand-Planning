@@ -248,3 +248,6 @@ __marimo__/
 *kaggle.json
 .env.*
 !.env.example
+
+# Machine-specific ingestion settings and local snapshots
+/config/*.local.toml

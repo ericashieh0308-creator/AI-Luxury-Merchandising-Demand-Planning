@@ -28,3 +28,16 @@ The primary-grain identity policy for cosmetics remains undecided pending source
 | fact_recommendations | recommendation ID / revision; evidence, scenario and run references | Rule, state, approver, timestamp, uncertainty and provenance of each input |
 
 Introduce versioned model, origin and snapshot keys before data is materialized. Record source-file checksum and transform version for every observed or derived load. Preserve currency, unit and scenario filters across joins.
+
+## Phase 2 canonical tables
+
+The additive [enterprise schema](../sql/migrations/002_enterprise.sql) targets private snapshots. `input_file` assigns an INTEGER ID to a source domain, role, original file name, SHA256 and OBSERVED or SIMULATED provenance. `calendar` has one ISO date key and ISO week/year, Monday and weekday. The fashion product, store, supplier, channel, sales type and stock status dimensions have nonblank text keys. The beauty product master has an independent key space and nullable brand/category attributes.
+
+| Fact or ledger | Grain | Storage and relationships |
+|---|---|---|
+| retail_sale | One source summary record, PK file ID and row number | Calendar and retail dimensions; input return flag, reported transaction count, exact raw and nullable normalized signed quantity/amount/cost. UNKNOWN currency until verified. |
+| stock_interval | One source stock-status record, PK file ID and row number | Retail product, store, supplier, channel and status; original end and normalized nullable exclusive end; integer quantity, source value and costs scaled by 10,000. |
+| beauty_event | One logged event, PK file ID and row number | Calendar, nullable beauty SKU, UTC timestamp, event type and optional exact scaled price. No verified units or revenue. |
+| ingestion_exception | One finding on a source file and logical row | Foreign key to file, severity, issue code and rejected indicator. |
+
+See the [source mapping](source-to-target-mapping.md) and [KPI definitions](kpi-definitions.md) for calculation and scale contracts.

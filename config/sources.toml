@@ -12,6 +12,7 @@ limitations = "Duration, uniqueness, timezone and currency require verification;
 public_export = false
 
 [m5]
+active = false
 url = "https://www.kaggle.com/competitions/m5-forecasting-accuracy"
 publisher = "M5 competition organizers; Walmart data attribution to verify"
 access_attempt = "2026-11-29"
@@ -64,3 +65,16 @@ attribution = "Label as synthetic and identify generator configuration"
 permissions = "Aggregate export allowed by demo policy"
 limitations = "Illustrative transactions only; no real business performance"
 public_export = true
+
+[fashion]
+url = "https://data.mendeley.com/datasets/27x8mjm8k4/1"
+doi = "10.17632/27x8mjm8k4.1"
+publisher = "Mendeley Data listing; depositor and upstream provenance pending verification"
+access_attempt = "2026-11-29"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+attribution = "Verify author, version and requested attribution at the publisher"
+permissions = "Local ingestion subject to authorized acquisition; publication denied pending verification"
+limitations = "Actual schema, business grain, currency, return signs and stock interval semantics unverified"
+public_export = false
+active = true

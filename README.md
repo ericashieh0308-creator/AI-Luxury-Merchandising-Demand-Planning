@@ -24,3 +24,12 @@ The equivalent POSIX commands use `python3.12 -m venv .venv` and `.venv/bin/pyth
 - [Architecture](docs/system-architecture.md), [data dictionary](docs/data-dictionary.md), [dataset evaluation](docs/data-source-evaluation.md) and [governance](docs/data-governance.md)
 - [Forecasting](docs/forecasting-methodology.md), [merchandising](docs/merchandising-methodology.md), [inventory](docs/inventory-methodology.md), [finance](docs/financial-planning-methodology.md) and [optimization](docs/optimization-methodology.md)
 - [Copilot governance](docs/ai-governance.md), [deliverable specification](docs/dashboard-specification.md) and [validation strategy](docs/validation-strategy.md)
+
+## Enterprise data engineering
+
+Phase 2 adds fashion sales and stock-interval ingestion, streaming beauty event ingestion from CSV or ZIP, source reconciliation, commercial KPIs and forecast-readiness diagnostics. Fashion, beauty and the synthetic demo use independent data domains.
+
+On Windows run `.\scripts\run_phase2.ps1 -Fixture` for the synthetic enterprise workflow or `.\scripts\run_phase2.ps1` for authorized local inputs. The workflow performs schema and quality checks, builds a private SQLite snapshot and writes machine-readable diagnostics under `output/phase2/`.
+
+- [Phase 2 handoff and expected files](docs/phase-2-handoff.md)
+- [Source-to-target mapping](docs/source-to-target-mapping.md), [lineage](docs/data-lineage.md) and [KPI definitions](docs/kpi-definitions.md)
