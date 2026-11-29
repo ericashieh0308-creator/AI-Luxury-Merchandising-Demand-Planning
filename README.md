@@ -6,7 +6,9 @@ Erica Hsieh (Ya-Cheng Hsieh) · M.S. in Management & Analytics, New York Univers
 
 How should a retail planner prioritize weekly purchases when sales are intermittent, supplier constraints limit the order, and finance must approve the inventory commitment? This independent portfolio connects data quality, SKU-store forecasting, replenishment, constrained buying, and open-to-buy in one decision workflow.
 
-[Executive Decision Brief](portfolio/final/Executive_Decision_Brief.pdf) · [Integrated Work Sample](portfolio/final/Integrated_Commercial_Planning_Work_Sample.pdf) · [Full Portfolio Index](portfolio/final/README.md)
+**[Read the 15-page Integrated Commercial Planning Work Sample](portfolio/final/Integrated_Commercial_Planning_Work_Sample.pdf)**
+
+[Executive Decision Brief](portfolio/final/Executive_Decision_Brief.pdf) · [Role briefs](portfolio/final/README.md#role-briefs) · [Architecture](#architecture) · [Methods](#methods-and-governance) · [Interactive demo](portfolio/final/demo/demo-and-deployment.md)
 
 ## Decision evidence
 
@@ -59,5 +61,7 @@ Install `requirements-portfolio.txt` and run `python -m scripts.finalize_portfol
 Public exhibits contain approved synthetic records. In a previous local run, the author reported 491,857 accepted private Extended Retail records from December 31, 2023 through April 20, 2026. That run completed 24 synthetic forecast experiments and zero observed-source forecast experiments. Actual-source forecast eligibility, CSV/Parquet equivalence, source semantics, and verified inventory aging remain open.
 
 The author opened the Phase 6.2 Power BI project and visually reviewed Executive Overview and Forecast Performance. Full native Power BI refresh and interaction testing and native Excel recalculation remain pending. This independent project has no retailer affiliation or claim of business adoption.
+
+## Methods and governance
 
 [Data governance](docs/data-governance.md) · [Forecasting methodology](docs/forecasting-methodology.md) · [Financial methodology](docs/financial-planning-methodology.md) · [Optimization methodology](docs/optimization-methodology.md) · [Phase handoffs](docs/development-roadmap.md)

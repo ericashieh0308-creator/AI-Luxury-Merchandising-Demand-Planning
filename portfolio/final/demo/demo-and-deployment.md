@@ -18,7 +18,7 @@ Install `requirements.txt` in Python 3.12, then run `python -m streamlit run str
 
 ## Community Cloud
 
-1. In Streamlit Community Cloud, create an app for this repository and the `build/merchandising-demand-intelligence` branch.
+1. In Streamlit Community Cloud, create an app for `ericashieh0308-creator/AI-Luxury-Merchandising-Demand-Planning` and branch `main` once the release pull request has merged.
 2. Set the main file path to `streamlit_public.py` and select Python 3.12 in advanced settings. Runtime dependencies come from root `requirements.txt`.
 3. Leave secrets empty. Once deployment is authorized, validate the URL while signed out and exercise filters, downloads, scenarios, and Copilot.
 4. Share the URL after the signed-out checks pass.
