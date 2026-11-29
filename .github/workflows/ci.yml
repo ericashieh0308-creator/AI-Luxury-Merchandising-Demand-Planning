@@ -32,6 +32,6 @@ jobs:
         run: python -m scripts.ingest_phase2 --fixture
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/run_phase22.ps1 -Fixture
+        run: ./scripts/run_phase22.ps1 -Fixture -CsvOnly
       - if: runner.os == 'Linux'
         run: python -m scripts.ingest_phase22 --fixture

@@ -41,3 +41,9 @@ Test 4-, 8- and 12-week horizons at SKU, SKU-store, category, store and total. A
 Open `executive_data_readiness.md` first in the private snapshot under `output/phase22/`. Review `source_profile.json`, `data_quality_report.json`, `reconciliation_report.json`, `demand_characterization.csv`, `forecasting_readiness.csv`, `feature_availability_registry.csv`, `inventory_anomaly_summary.csv` and `source_governance_report.json`. The jurisdiction, exact terms, depositor and schema of Extended Retail remain unverified. Zenodo returned a proxy 403. Reported preliminary counts and date ranges were not used as validation totals. Project 1 sources were unavailable in this workspace. Keep all snapshots private; use the existing synthetic public-demo control for approved aggregates.
 
 Phase 3 can use synthetic fixtures to design experiments. Real-source model eligibility requires successful local ingestion, source-rights and business-semantics review, and independent verification of availability timestamps. The diagnostics do not establish forecasting accuracy.
+
+## Resolve an Extended Retail format conflict
+
+Strict comparison remains the default when both formats are discovered. A mismatch reports differing column names, malformed structure, differing row counts, or differing normalized values. For equal-count value mismatches, inspect null representation, date formatting, precision, and substantive values. The comparison does not infer which difference caused the mismatch.
+
+When a known discrepancy remains unresolved and CSV is authoritative for this run, append `-CsvOnly` to the Windows command above. The equivalent Python flag is `--csv-only`. The run requires a CSV and excludes Extended Retail Parquet from discovery, hashing, and comparison. Optional Fashion, Historical Beauty, and Sephora inputs remain available. The source governance report and manifest record the selected file and unresolved comparison. Both originals stay in place.

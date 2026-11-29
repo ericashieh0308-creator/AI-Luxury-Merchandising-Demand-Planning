@@ -163,3 +163,60 @@ def test_demand_patterns_and_no_historical_feature_eligibility():
     entries = {entry["feature"]: entry for entry in feature_registry({field: field for field in fields})}
     for field in fields:
         assert entries[field]["forecast_origin_eligibility"] == "Excluded"
+
+
+def test_csv_only_ignores_alternate_files_and_preserves_optional_domains(inputs):
+    local, config, fashion = inputs
+    csv_file = local / "sales_txn.csv"
+    alternate = local / "sales_txn.parquet"
+    alternate.write_bytes(b"not a readable Parquet file")
+    nested = local / "Duplicate"
+    nested.mkdir()
+    (nested / alternate.name).write_bytes(b"second unreadable file")
+    output = local.parent / "outputs"
+    original = {path: path.read_bytes() for path in (csv_file, alternate, nested / alternate.name)}
+
+    with pytest.raises(ValueError, match="Multiple candidates"):
+        discover([local])
+    sources = discover([local], csv_only=True)
+    assert sources["parquet"] is None
+    snapshot = run(sources, config, fashion, output, csv_only=True, provenance="SIMULATED")
+    assert snapshot != run(sources, config, fashion, output, provenance="SIMULATED")
+    governance = report(snapshot, "source_governance_report.json")
+    policy = governance["extended_retail_input_policy"]
+    assert policy["authoritative_format"] == "CSV"
+    assert policy["selected_file"] == csv_file.name
+    assert policy["comparison_status"].startswith("Unresolved")
+    assert not governance["public_export"]
+    assert not any(entry["role"] == "parquet" for entry in report(snapshot, "manifest.json")["inputs"])
+    assert set(report(snapshot, "source_profile.json")["other_domains"]) == {
+        "fashion", "beauty", "catalog", "synthetic",
+    }
+    assert all(path.read_bytes() == content for path, content in original.items())
+    with pytest.raises(ValueError, match="cannot be combined"):
+        discover([local], {"parquet": alternate}, csv_only=True)
+    with pytest.raises(ValueError, match="requires sales_txn.csv"):
+        run(sources | {"csv": None}, config, fashion, output, csv_only=True)
+
+
+def test_comparison_diagnostics(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    parquet = pytest.importorskip("pyarrow.parquet")
+    from src.data.extended_retail import comparison_difference
+
+    first = tmp_path / "sales_txn.csv"
+    second = tmp_path / "sales_txn.parquet"
+    first.write_text("date,units\n2024-01-01,1.00\n", encoding="utf-8")
+    with closing(sqlite3.connect(":memory:")) as db:
+        for rows, expected in (
+            ([{"date": "2024-01-01", "value": "1.00"}], "Column names differ"),
+            ([{"date": "2024-01-01", "units": "1.00"}] * 2, "Row counts differ"),
+            ([{"date": "2024-01-01", "units": "1.0"}], "normalized row values differ"),
+            ([{"date": "2024-01-01", "units": "1.00"}], None),
+        ):
+            parquet.write_table(pa.Table.from_pylist(rows), second)
+            difference = comparison_difference(db, first, second)
+            if expected:
+                assert expected in difference
+            else:
+                assert difference is None

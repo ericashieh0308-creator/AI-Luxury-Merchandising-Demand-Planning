@@ -66,27 +66,37 @@ def select(csv_path, parquet_path, preference):
     raise ValueError("Extended retail input is missing. Supply sales_txn.csv or sales_txn.parquet.")
 
 
-def equivalence(db, first, second):
-    """Compare all named columns as a text-normalized multiset in disk-backed SQLite."""
+def comparison_difference(db, first, second):
+    """Return a strict comparison failure reason, or None for equivalent files."""
     db.execute("CREATE TEMP TABLE compare (signature TEXT PRIMARY KEY, balance INTEGER)")
-    for path, increment in ((first, 1), (second, -1)):
-        with records(path) as (headers, rows):
-            if len(set(headers)) != len(headers):
-                raise ValueError("Cannot compare duplicate headers")
-            if increment == 1:
-                expected = set(headers)
-            elif set(headers) != expected:
-                return False
-            for row in rows:
-                if None in row or set(row) != expected:
-                    return False
-                fields = {key: source_value(value) for key, value in row.items()}
-                fingerprint = sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
-                db.execute("""INSERT INTO compare VALUES (?, ?)
-                    ON CONFLICT(signature) DO UPDATE SET balance=balance+excluded.balance""", (fingerprint, increment))
-    matched = db.execute("SELECT 1 FROM compare WHERE balance <> 0 LIMIT 1").fetchone() is None
-    db.execute("DROP TABLE compare")
-    return matched
+    counts = {}
+    try:
+        for path, increment in ((first, 1), (second, -1)):
+            with records(path) as (headers, rows):
+                if len(set(headers)) != len(headers):
+                    return f"Duplicate column names in {path.name}."
+                if increment == 1:
+                    expected = set(headers)
+                elif set(headers) != expected:
+                    return (f"Column names differ. {first.name} only: {sorted(expected - set(headers))}. "
+                            f"{second.name} only: {sorted(set(headers) - expected)}.")
+                counts[path] = 0
+                for line, row in enumerate(rows, start=2):
+                    if None in row or set(row) != expected:
+                        return f"Malformed record structure in {path.name} at record {line}."
+                    counts[path] += 1
+                    fields = {key: source_value(value) for key, value in row.items()}
+                    fingerprint = sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+                    db.execute("""INSERT INTO compare VALUES (?, ?)
+                        ON CONFLICT(signature) DO UPDATE SET balance=balance+excluded.balance""", (fingerprint, increment))
+        if counts[first] != counts[second]:
+            return f"Row counts differ: {first.name} has {counts[first]:,}, {second.name} has {counts[second]:,}."
+        if db.execute("SELECT 1 FROM compare WHERE balance <> 0 LIMIT 1").fetchone():
+            return ("Column names and row counts match, but normalized row values differ. "
+                    "Check null representation, date formatting, numeric precision, and substantive values.")
+        return None
+    finally:
+        db.execute("DROP TABLE compare")
 
 
 def day_value(value, formats):

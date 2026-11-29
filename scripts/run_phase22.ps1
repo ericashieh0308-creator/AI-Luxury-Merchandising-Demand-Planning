@@ -11,6 +11,7 @@ param(
     [string]$Catalog,
     [string[]]$Search,
     [ValidateSet("csv", "parquet")][string]$Prefer = "csv",
+    [switch]$CsvOnly,
     [switch]$DryRun,
     [switch]$Fixture
 )
@@ -38,6 +39,7 @@ foreach ($Option in $Options.GetEnumerator()) {
 foreach ($Directory in $Search) {
     $Arguments += @("--search", $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory))
 }
+if ($CsvOnly) { $Arguments += "--csv-only" }
 if ($DryRun) { $Arguments += "--dry-run" }
 if ($Fixture) { $Arguments += "--fixture" }
 Push-Location $Root

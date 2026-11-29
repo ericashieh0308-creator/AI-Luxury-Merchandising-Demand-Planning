@@ -24,15 +24,19 @@ def identity(path, allowed):
     return path.resolve()
 
 
-def discover(roots, explicit=None):
+def discover(roots, explicit=None, *, csv_only=False):
     explicit = explicit or {}
+    if csv_only and explicit.get("parquet"):
+        raise ValueError("CSV-only mode cannot be combined with an explicit Parquet input.")
     root_files = set()
     for root in roots:
         if root.is_dir():
             root_files.update(path for path in root.rglob("*") if path.is_file())
     found = {}
     for key, name in NAMES.items():
-        if explicit.get(key):
+        if csv_only and key == "parquet":
+            found[key] = None
+        elif explicit.get(key):
             found[key] = identity(explicit[key], {Path(name).suffix})
         else:
             found[key] = one((path for path in root_files if path.name.casefold() == name.casefold()), name)

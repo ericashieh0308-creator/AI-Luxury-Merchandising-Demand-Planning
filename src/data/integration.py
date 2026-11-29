@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from src.data.config import ROOT, load_config
-from src.data.extended_retail import equivalence, header_mapping, ingest, records, REQUIRED, select
+from src.data.extended_retail import comparison_difference, header_mapping, ingest, records, REQUIRED, select
 from src.data.integration_domains import optional_domains
 from src.data.pipeline import digest, SCHEMA, write_json
 from src.forecasting.extended_readiness import evaluate, feature_registry
@@ -99,17 +99,18 @@ def validate(config):
         raise ValueError("Configure an ISO currency code or UNKNOWN")
 
 
-def exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress):
+def exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress, format_policy):
     db.executescript(SCHEMA.read_text(encoding="utf-8"))
     db.executescript(MIGRATION.read_text(encoding="utf-8"))
     db.execute("PRAGMA temp_store=FILE")
     if other:
         progress("Comparing CSV and Parquet without combining their records")
-        if not equivalence(db, selected, other):
-            raise ValueError("CSV and Parquet are not equivalent under the source comparison contract. Resolve the difference.")
+        difference = comparison_difference(db, selected, other)
+        if difference is not None:
+            raise ValueError(f"CSV and Parquet are not equivalent under the source comparison contract. {difference}")
     progress(f"Loading Extended Retail from {selected.name}")
     profile, reconciliation = ingest(db, selected, config["retail"])
-    profile["format_comparison"] = "Verified equivalent" if other else "No alternate supplied"
+    profile["format_comparison"] = format_policy["comparison_status"]
     if not reconciliation["balanced"]:
         raise ValueError("Extended Retail source-to-database reconciliation failed")
     domains, optional_issues = optional_domains(db, sources, checksums, phase2, config, staging, provenance, progress)
@@ -162,6 +163,7 @@ def exchange(db, sources, selected, other, checksums, config, phase2, staging, p
     registry = load_config(ROOT / "config/sources.toml")
     write_json(staging / "source_governance_report.json", {
         **context, "sources": {key: registry[key] for key in ACTIVE_SOURCES},
+        "extended_retail_input_policy": format_policy,
         "provenance_classes": ["OBSERVED", "DERIVED", "FORECAST", "SIMULATED", "ASSUMPTION"],
     })
     eligible = sum(item["eligible"] for item in ready)
@@ -169,6 +171,7 @@ def exchange(db, sources, selected, other, checksums, config, phase2, staging, p
         "# Executive data readiness", "", f"Input provenance: {provenance}. Snapshot distribution: private.",
         f"Extended Retail loaded {profile['loaded']} records and quarantined {profile['rejected']}.",
         f"Chronological coverage supports {eligible} of {len(ready)} series and horizon combinations under the configured gates.",
+        f"Extended Retail format comparison: {format_policy['comparison_status']}.",
         "Readiness measures coverage. Predictive accuracy and as-of feature availability remain unverified.",
         "Source financial totals reconcile for parsed records. Review quality findings before using commercial metrics.",
         "", "## Independent domains", "", *[f"- {key.capitalize()}: {value}" for key, value in counts.items()],
@@ -176,10 +179,26 @@ def exchange(db, sources, selected, other, checksums, config, phase2, staging, p
     (staging / "executive_data_readiness.md").write_text("\n".join(notes) + "\n", encoding="utf-8")
 
 
-def run(sources, config, phase2, output, *, preference="csv", dry_run=False,
+def run(sources, config, phase2, output, *, preference="csv", dry_run=False, csv_only=False,
         provenance="OBSERVED", progress=print):
     validate(config)
+    if csv_only and (sources["parquet"] or preference == "parquet"):
+        raise ValueError("CSV-only mode cannot be combined with Parquet selection.")
+    if csv_only and not sources["csv"]:
+        raise ValueError("CSV-only mode requires sales_txn.csv or an explicit CSV path.")
     selected, other = select(sources["csv"], sources["parquet"], preference)
+    format_policy = {
+        "selection_mode": "CSV-only" if csv_only else "Default",
+        "selected_file": selected.name,
+        "comparison_status": "Unresolved; comparison skipped by request" if csv_only else (
+            "Pending ingestion" if dry_run and other else "Verified equivalent" if other else "No alternate supplied"
+        ),
+    }
+    if csv_only:
+        format_policy.update(
+            authoritative_format="CSV",
+            discrepancy="The reported CSV/Parquet discrepancy remains unresolved. The alternate was excluded from discovery and comparison for this run.",
+        )
     ensure_private(output)
     inputs, checksums = source_manifest(sources, selected, other, progress)
     if dry_run:
@@ -187,7 +206,7 @@ def run(sources, config, phase2, output, *, preference="csv", dry_run=False,
         with records(selected) as (headers, _):
             mapping = header_mapping(headers, config["retail"]["columns"], REQUIRED)
         return {"inputs": inputs, "selected_headers": headers, "mapping": mapping,
-                "equivalence": "Pending ingestion" if other else "No alternate supplied"}
+                "equivalence": format_policy["comparison_status"], "extended_retail_input_policy": format_policy}
     output.mkdir(parents=True, exist_ok=True)
     needed = 64 * 1024**2 + 5 * sum(entry["uncompressed_bytes"] for entry in inputs)
     if shutil.disk_usage(output).free < needed:
@@ -195,6 +214,7 @@ def run(sources, config, phase2, output, *, preference="csv", dry_run=False,
     paths = [SCHEMA, MIGRATION, *sorted((ROOT / "src").rglob("*.py")),
              ROOT / "config/sources.toml", ROOT / "config/planning_scenarios.toml"]
     identity = {"inputs": inputs, "config": config, "phase2": phase2, "input_provenance": provenance,
+                "extended_retail_input_policy": format_policy,
                 "implementation_sha256": sha256("".join(digest(path) for path in paths).encode()).hexdigest()}
     identity = json.loads(json.dumps(identity, default=str))
     key = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -206,7 +226,7 @@ def run(sources, config, phase2, output, *, preference="csv", dry_run=False,
         staging = Path(work) / "snapshot"
         staging.mkdir()
         with closing(sqlite3.connect(staging / "integration.sqlite")) as db, db:
-            exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress)
+            exchange(db, sources, selected, other, checksums, config, phase2, staging, provenance, progress, format_policy)
         write_json(staging / "manifest.json", identity | {"snapshot": key, "public_export": False})
         try:
             staging.rename(target)

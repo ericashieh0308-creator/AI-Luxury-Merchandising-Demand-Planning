@@ -27,6 +27,7 @@ def arguments():
     for name in ("csv", "parquet", "sales", "inventory", "cosmetics", "catalog"):
         parser.add_argument(f"--{name}", type=Path)
     parser.add_argument("--prefer", choices=("csv", "parquet"), default="csv")
+    parser.add_argument("--csv-only", action="store_true", help="Use CSV as the authoritative Extended Retail input.")
     parser.add_argument("--install-parquet", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--fixture", action="store_true")
@@ -38,19 +39,21 @@ def main():
     try:
         config = load_config(args.config)
         fashion = load_config(args.fashion_config)
-        flags = {"preference": args.prefer, "dry_run": args.dry_run}
+        if args.csv_only and (args.parquet or args.prefer == "parquet"):
+            raise ValueError("CSV-only mode cannot be combined with Parquet selection.")
+        flags = {"preference": args.prefer, "dry_run": args.dry_run, "csv_only": args.csv_only}
         if args.fixture:
             # Use canonical fixture schemas regardless of local mapping overrides.
             config = load_config(ROOT / "config/integration.toml")
             fashion = load_config(ROOT / "config/ingestion.toml")
             with TemporaryDirectory() as work:
                 fixture(Path(work), config, fashion)
-                result = run(discover([Path(work)]), config, fashion, args.output, provenance="SIMULATED", **flags)
+                result = run(discover([Path(work)], csv_only=args.csv_only), config, fashion, args.output, provenance="SIMULATED", **flags)
         else:
             sibling = ROOT.parent / "Luxury-Beauty-Commercial-Intelligence"
             roots = [ROOT / "data", args.downloads, sibling / "data", *args.search]
             explicit = {key: getattr(args, key) for key in ("csv", "parquet", "sales", "inventory", "cosmetics", "catalog")}
-            sources = discover(roots, explicit)
+            sources = discover(roots, explicit, csv_only=args.csv_only)
             needs_parquet = sources["parquet"] and (
                 not args.dry_run or args.prefer == "parquet" or not sources["csv"]
             )
