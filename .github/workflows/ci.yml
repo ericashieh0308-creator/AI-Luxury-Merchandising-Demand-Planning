@@ -40,3 +40,8 @@ jobs:
         run: ./scripts/run_phase3.ps1 -FixtureOnly -Workers 2
       - if: runner.os == 'Linux'
         run: python -m scripts.forecast_phase3 --fixture-only --workers 2
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/run_phase45.ps1 -FixtureOnly -Question budget
+      - if: runner.os == 'Linux'
+        run: python -m scripts.plan_phase45 --fixture-only --question budget

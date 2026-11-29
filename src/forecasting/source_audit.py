@@ -194,8 +194,16 @@ def coverage(db, source, settings, production_verified):
                     reasons.append("Production source semantics unverified")
                 if not result["eligible"]:
                     reasons.append("Insufficient contiguous rolling windows")
-                if not first_order_ok or not any(value > 0 for value in first_train):
-                    reasons.append("Duplicate, rejected, conflicting, or insufficient positive training evidence")
+                if source["rejected"]:
+                    reasons.append("Snapshot contains rejected source records")
+                if sums["duplicate_rows"]:
+                    reasons.append("Duplicate SKU-store observation keys affect this series")
+                if level == "category" and (not key1 or hierarchy_conflict):
+                    reasons.append("Category key missing or hierarchy conflicts detected")
+                if not any(value > 0 for value in first_train):
+                    reasons.append("No usable positive observations in minimum training window")
+                elif not any(value > 0 for value in values[:-int(horizon)]):
+                    reasons.append("No usable positive observations before holdout")
                 readiness.append(label | {
                     "horizon_weeks": int(horizon), "development_origins": result["development_origins"],
                     "terminal_run_weeks": terminal_count, "exploratory_eligible": exploratory,

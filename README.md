@@ -41,3 +41,5 @@ Phase 2.2 adds an independent Extended Retail ingestion path with CSV and option
 Phase 2.3 defaults to fast core ingestion for Extended Retail and Fashion. Historical Beauty and Sephora run independently on request. [Fast core command and readiness reports](docs/phase-2-3-handoff.md)
 
 Phase 2.4 and Phase 3 reuse a validated core snapshot for return evidence, weekly readiness diagnostics, and controlled forecasting experiments. [Windows workflow and forecast data contract](docs/phase-3-handoff.md)
+
+Phases 4 and 5 add private commercial analysis, synthetic inventory simulations, constrained purchasing, financial planning, and an evidence-grounded Planning Copilot. [Planning and reporting workflow](docs/phase-4-5-handoff.md)

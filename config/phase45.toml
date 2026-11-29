@@ -1,0 +1,68 @@
+[planning]
+currency = "USD"
+weekly_budget_cents = 120000
+storage_units = 100
+working_capital_limit_cents = 200000
+maximum_solver_nodes = 50000
+service_target = 0.90
+annual_holding_rate = 0.24
+
+[[product]]
+sku = "DEMO-001"
+store = "DEMO-STORE"
+category = "Synthetic fragrance"
+unit_cost_cents = 3500
+price_cents = 8000
+starting_units = 12
+lead_weeks = 2
+pack = 3
+moq = 6
+supply_units = 24
+store_limit = 36
+priority = 1
+order_cost_cents = 700
+shortage_cost_cents = 2600
+age_weeks = 14
+baseline_weekly_units = 2
+
+[[product]]
+sku = "EXT-002"
+store = "DEMO-STORE"
+category = "Synthetic skincare"
+unit_cost_cents = 2000
+price_cents = 4800
+starting_units = 25
+lead_weeks = 1
+pack = 4
+moq = 8
+supply_units = 40
+store_limit = 72
+priority = 2
+order_cost_cents = 500
+shortage_cost_cents = 1900
+age_weeks = 4
+baseline_weekly_units = 12
+
+[scenario.base]
+[scenario.bull]
+demand = 1.20
+[scenario.bear]
+demand = 0.75
+[scenario.promotion]
+demand = 1.30
+discount = 0.15
+[scenario.seasonal]
+demand = 1.25
+[scenario.supplier_delay]
+extra_lead = 2
+[scenario.supply_shortage]
+supply = 0.50
+[scenario.budget_reduction]
+budget = 0.55
+[scenario.cost_inflation]
+cost = 1.15
+[scenario.markdown_clearance]
+discount = 0.30
+demand = 1.15
+[scenario.new_product_launch]
+launch = true
