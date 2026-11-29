@@ -104,7 +104,13 @@ def inspect_pdf(path, pages, *, ultimate=False):
     from scripts.check_language import findings
 
     with pymupdf.open(path) as doc:
-        if len(doc) != pages or doc.is_encrypted or doc.embfile_count() or doc.get_toc():
+        credential_ok = (
+            ultimate and doc.embfile_count() == 1
+            and doc.embfile_info(0).get("name") == "Content Credentials"
+            and digest(path) == "9f4e1082f86c43b68df64dedac13ff02819ca0e7f060c327b7431382c42e13d2"
+        )
+        if (len(doc) != pages or doc.is_encrypted or
+                (doc.embfile_count() and not credential_ok) or doc.get_toc()):
             raise ValueError(f"Unexpected public PDF structure in {path.name}")
         for page in doc:
             bounds = page.rect
