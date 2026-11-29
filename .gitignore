@@ -221,3 +221,30 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local planning data, model artifacts, and publication candidates
+/data/raw/*
+/data/staging/*
+/data/processed/*
+/data/synthetic/*
+/data/reference/*
+/models/*
+/output/*
+!/data/*/.gitkeep
+!/models/.gitkeep
+!/output/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+*.duckdb
+*.parquet
+*.csv
+*.xlsx
+*.zip
+*.pbix
+*.pbit
+*.pem
+*.key
+*kaggle.json
+.env.*
+!.env.example
