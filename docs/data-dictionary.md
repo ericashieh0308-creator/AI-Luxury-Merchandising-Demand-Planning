@@ -41,3 +41,7 @@ The additive [enterprise schema](../sql/migrations/002_enterprise.sql) targets p
 | ingestion_exception | One finding on a source file and logical row | Foreign key to file, severity, issue code and rejected indicator. |
 
 See the [source mapping](source-to-target-mapping.md) and [KPI definitions](kpi-definitions.md) for calculation and scale contracts.
+
+## Phase 2.2 integration snapshot
+
+The [extended retail schema](../sql/migrations/003_extended_retail.sql) keeps a local source row key on each observation. SKU, store and date form a candidate business key audited independently of the physical source row key. `extended_product` and `extended_store` contain independent master records. `extended_issue` and `extended_rejected` point to source records for review. `catalog_snapshot` stores independent assortment observations in source currency and has no quantities or demand fields. `planning_assumption` stores versioned scenario parameters with ASSUMPTION provenance. Phase 2 Fashion and historical Beauty retain their own tables. The private manifest links sources to their snapshot and checksum.

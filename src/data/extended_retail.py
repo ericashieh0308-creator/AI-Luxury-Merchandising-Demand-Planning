@@ -1,0 +1,229 @@
+"""Stream configurable daily retail observations without imputing sales."""
+
+from collections import Counter
+from contextlib import contextmanager
+import csv
+from datetime import date, datetime
+from decimal import Decimal
+from hashlib import sha256
+import json
+import re
+
+from src.data.master import member
+from src.data.retail import MONEY_SCALE, number, parse_date
+
+REQUIRED = {"day", "sku", "store", "units"}
+OPTIONAL_NUMBERS = {"revenue", "cogs", "discount", "discount_rate", "inventory"}
+RETURN_POLICIES = {"unverified", "signed_net", "nonnegative"}
+
+
+def source_value(value):
+    if value is None:
+        return ""
+    if isinstance(value, datetime) and value.hour == value.minute == value.second == value.microsecond == 0:
+        return value.date().isoformat()
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, (float, Decimal)):
+        return format(Decimal(str(value)), "f")
+    return str(value)
+
+
+@contextmanager
+def records(path):
+    if path.suffix.lower() == ".parquet":
+        try:
+            from pyarrow.parquet import ParquetFile
+        except ImportError as error:
+            raise ValueError("Parquet requires the optional requirements-parquet.txt dependencies") from error
+        with ParquetFile(path) as reader:
+            headers = reader.schema_arrow.names
+            rows = (row for batch in reader.iter_batches(batch_size=8192) for row in batch.to_pylist())
+            yield headers, rows
+    else:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, strict=True)
+            yield reader.fieldnames or [], reader
+
+
+def header_mapping(headers, configured, required):
+    if len(headers) != len(set(headers)) or len(configured) != len(set(configured.values())):
+        raise ValueError("Duplicate source or configured column names")
+    mapping = {key: name for key, name in configured.items() if name in headers}
+    missing = required - mapping.keys()
+    if missing:
+        raise ValueError(f"Missing mapped fields {', '.join(sorted(missing))}. Available headers: {', '.join(headers)}")
+    return mapping
+
+
+def select(csv_path, parquet_path, preference):
+    if preference == "parquet" and parquet_path:
+        return parquet_path, csv_path
+    if csv_path:
+        return csv_path, parquet_path
+    if parquet_path:
+        return parquet_path, None
+    raise ValueError("Extended retail input is missing. Supply sales_txn.csv or sales_txn.parquet.")
+
+
+def equivalence(db, first, second):
+    """Compare all named columns as a text-normalized multiset in disk-backed SQLite."""
+    db.execute("CREATE TEMP TABLE compare (signature TEXT PRIMARY KEY, balance INTEGER)")
+    for path, increment in ((first, 1), (second, -1)):
+        with records(path) as (headers, rows):
+            if len(set(headers)) != len(headers):
+                raise ValueError("Cannot compare duplicate headers")
+            if increment == 1:
+                expected = set(headers)
+            elif set(headers) != expected:
+                return False
+            for row in rows:
+                if None in row or set(row) != expected:
+                    return False
+                fields = {key: source_value(value) for key, value in row.items()}
+                fingerprint = sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+                db.execute("""INSERT INTO compare VALUES (?, ?)
+                    ON CONFLICT(signature) DO UPDATE SET balance=balance+excluded.balance""", (fingerprint, increment))
+    matched = db.execute("SELECT 1 FROM compare WHERE balance <> 0 LIMIT 1").fetchone() is None
+    db.execute("DROP TABLE compare")
+    return matched
+
+
+def day_value(value, formats):
+    if not formats:
+        return date.fromisoformat(value).isoformat()
+    return parse_date(value, formats).isoformat()
+
+
+def classify(units, active, stock, config):
+    if units is None:
+        return "missing_units"
+    if active == 0:
+        return "out_of_assortment" if units == 0 else "assortment_conflict"
+    if units < 0:
+        return "return_or_negative" if config["return_policy"] == "signed_net" else "negative_unverified"
+    if units == 0:
+        if config["historical_inventory_verified"] and stock == 0:
+            return "potential_stockout_zero"
+        return "observed_zero"
+    return "positive_sales"
+
+
+def ingest(db, path, config):
+    if config["return_policy"] not in RETURN_POLICIES:
+        raise ValueError("Unsupported return_policy")
+    if not re.fullmatch(r"[A-Z]{3}|UNKNOWN", config["currency"]):
+        raise ValueError("Configure an ISO currency code or UNKNOWN")
+    counts, missing, totals, inventory_counts = Counter(), Counter(), Counter(), Counter()
+    with records(path) as (headers, rows):
+        mapping = header_mapping(headers, config["columns"], REQUIRED)
+        for line, source in enumerate(rows, start=2):
+            counts["source_records"] += 1
+
+            def issue(code, severity="HIGH"):
+                db.execute("INSERT INTO extended_issue VALUES (?,?,?)", (line, code, severity))
+
+            original = {key: source_value(value) for key, value in source.items() if key is not None}
+            raw = json.dumps(original, ensure_ascii=False)
+            if None in source or (path.suffix.lower() == ".csv" and any(value is None for value in source.values())):
+                issue("malformed_csv_record")
+                db.execute("INSERT INTO extended_rejected VALUES (?,?)", (line, raw))
+                continue
+            row = {key: original.get(field, "").strip() for key, field in mapping.items()}
+            missing.update(key for key in mapping if not row[key])
+            try:
+                day = day_value(row["day"], config.get("date_formats"))
+                if not row["sku"] or not row["store"]:
+                    raise ValueError("missing business key")
+            except ValueError:
+                issue("invalid_date_or_business_key")
+                db.execute("INSERT INTO extended_rejected VALUES (?,?)", (line, raw))
+                continue
+            parsed = {}
+            for key in ("units", *sorted(OPTIONAL_NUMBERS)):
+                value = row.get(key)
+                try:
+                    rate_scale = 100 if config.get("discount_rate_is_percent") else MONEY_SCALE
+                    scale = rate_scale if key == "discount_rate" else MONEY_SCALE
+                    parsed[key] = number(value, 1 if key in {"units", "inventory"} else scale) if value else None
+                except ValueError:
+                    parsed[key] = None
+                    issue(f"invalid_{key}")
+            flags = {"true": 1, "yes": 1, "1": 1, "false": 0, "no": 0, "0": 0}
+            active = flags.get(row.get("active", "").casefold())
+            if active is None and row.get("active"):
+                issue("invalid_active_assortment")
+            if parsed["inventory"] is None:
+                inventory_counts["inventory_unknown"] += 1
+            elif parsed["inventory"] == 0:
+                inventory_counts["reported_zero_inventory"] += 1
+            if parsed["inventory"] is not None and parsed["inventory"] < 0:
+                issue("negative_inventory")
+                inventory_counts["negative_inventory"] += 1
+            if parsed["discount_rate"] is not None and not 0 <= parsed["discount_rate"] <= MONEY_SCALE:
+                issue("discount_rate_out_of_range")
+            if parsed["discount"] is not None and parsed["discount"] < 0:
+                issue("negative_discount")
+            if parsed["revenue"] is not None and parsed["cogs"] is not None:
+                if parsed["revenue"] >= 0 and parsed["cogs"] > parsed["revenue"]:
+                    issue("cogs_exceeds_revenue", "MEDIUM")
+            units = parsed["units"]
+            currency_mismatch = row.get("currency") and row["currency"] != config["currency"]
+            unit_mismatch = row.get("unit") and row["unit"] != config["unit"]
+            if currency_mismatch:
+                issue("currency_unverified_or_mixed")
+            if unit_mismatch:
+                issue("unit_unverified_or_mixed")
+            state = classify(units, active, parsed["inventory"], config)
+            if state == "missing_units" and row.get("units"):
+                state = "invalid_units"
+            if unit_mismatch:
+                state = "unit_conflict"
+            if state in {"negative_unverified", "assortment_conflict"}:
+                issue(state)
+            if row.get("anomaly", "").casefold() in {"true", "yes", "1"}:
+                issue("source_inventory_anomaly", "MEDIUM")
+            for key in ("last_sale", "last_replenishment"):
+                if row.get(key):
+                    try:
+                        if day_value(row[key], config.get("date_formats")) > day:
+                            issue(f"future_{key}", "MEDIUM")
+                    except ValueError:
+                        issue(f"invalid_{key}", "MEDIUM")
+            member(db, "extended_product", row["sku"], {
+                key: row.get(key) or None for key in ("category", "division", "description")
+            }, issue)
+            member(db, "extended_store", row["store"], {"name": row.get("store_name") or None}, issue)
+            db.execute("""INSERT INTO extended_observation VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                line, day, row["sku"], row["store"], units, parsed["revenue"], parsed["cogs"],
+                parsed["discount"], parsed["discount_rate"], parsed["inventory"], active, state, raw,
+            ))
+            counts[state] += 1
+            for key in ("units", "revenue", "cogs"):
+                if parsed[key] is not None:
+                    totals[key] += parsed[key]
+    db.execute("""INSERT INTO extended_issue
+        SELECT source_record,'duplicate_business_key','HIGH' FROM extended_observation o
+        JOIN (SELECT sku,store,day FROM extended_observation GROUP BY 1,2,3 HAVING COUNT(*) > 1) d
+        USING (sku,store,day)""")
+    loaded, first, last, skus, stores, units, revenue, cogs = db.execute("""
+        SELECT COUNT(*),MIN(day),MAX(day),COUNT(DISTINCT sku),COUNT(DISTINCT store),
+        COALESCE(SUM(units),0),COALESCE(SUM(revenue),0),COALESCE(SUM(cogs),0)
+        FROM extended_observation""").fetchone()
+    rejected, = db.execute("SELECT COUNT(*) FROM extended_rejected").fetchone()
+    pairs, = db.execute("SELECT COUNT(*) FROM (SELECT DISTINCT sku,store FROM extended_observation)").fetchone()
+    balanced = loaded + rejected == counts["source_records"] and [units, revenue, cogs] == [
+        totals[key] for key in ("units", "revenue", "cogs")
+    ]
+    return {
+        "source_headers": headers, "mapping": mapping, "record_states": {key: value for key, value in counts.items() if key != "source_records"},
+        "missing_values": dict(missing), "unavailable_fields": sorted(config["columns"].keys() - mapping.keys()),
+        "source_records": counts["source_records"], "inventory_profile": dict(inventory_counts),
+        "loaded": loaded, "rejected": rejected, "first": first, "last": last,
+        "skus": skus, "stores": stores, "sku_store_pairs": pairs,
+        "calendar_span_days": (date.fromisoformat(last) - date.fromisoformat(first)).days + 1 if last else 0,
+        "observed_zero_rows": counts["observed_zero"] + counts["potential_stockout_zero"],
+        "observed_zero_frequency": (counts["observed_zero"] + counts["potential_stockout_zero"]) / loaded if loaded else None,
+    }, {"balanced": balanced, "scaled_source_totals": dict(totals),
+        "database_totals": {"units": units, "revenue": revenue, "cogs": cogs},
+        "scope": "loaded numeric values, including duplicate candidates and excluding rejected records"}

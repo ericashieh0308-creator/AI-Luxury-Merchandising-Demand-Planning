@@ -29,6 +29,7 @@ def member(connection, table: str, key: str, attrs: dict, issue):
 
 
 KEYS = {"retailer_product": "sku", "retailer_store": "code", "beauty_product": "sku", "sales_type": "code"}
+KEYS.update({"extended_product": "sku", "extended_store": "store"})
 
 
 def retailer_dimensions(connection, row: dict, issue):

@@ -33,3 +33,7 @@ On Windows run `.\scripts\run_phase2.ps1 -Fixture` for the synthetic enterprise 
 
 - [Phase 2 handoff and expected files](docs/phase-2-handoff.md)
 - [Source-to-target mapping](docs/source-to-target-mapping.md), [lineage](docs/data-lineage.md) and [KPI definitions](docs/kpi-definitions.md)
+
+### Multi-source integration and forecasting readiness
+
+Phase 2.2 adds an independent Extended Retail ingestion path with CSV and optional Parquet comparison, five separated domains, intermittent sales diagnostics, and a temporal feature registry. Run `python -m scripts.ingest_phase22 --fixture` for the fictional end-to-end workflow. [Windows workflow, mapping and validation gates](docs/phase-2-2-handoff.md)

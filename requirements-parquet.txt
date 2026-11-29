@@ -1,0 +1,2 @@
+# Optional reader for sales_txn.parquet and CSV/Parquet equivalence checks.
+pyarrow==23.0.1

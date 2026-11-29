@@ -1,0 +1,12 @@
+[synthetic_luxury]
+supplier_lead_time_days = 21
+minimum_order_units = 120
+purchase_budget_usd = 50000
+open_to_buy_usd = 35000
+cycle_service_target = 0.95
+annual_inventory_carrying_rate = 0.23
+new_product_launch_units = 250
+promotion_discount_fraction = 0.15
+sell_in_units = 200
+sell_out_units = 155
+working_capital_cap_usd = 65000

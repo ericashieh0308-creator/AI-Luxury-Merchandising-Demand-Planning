@@ -1,0 +1,49 @@
+[retail]
+currency = "UNKNOWN"
+unit = "UNKNOWN"
+grain_verified = false
+panel_coverage_verified = false
+return_policy = "unverified"
+historical_inventory_verified = false
+commercial_semantics_verified = false
+
+# Override these names after dry-run schema inspection.
+[retail.columns]
+day = "date"
+sku = "sku"
+store = "store"
+units = "sales_qty"
+category = "category"
+division = "division"
+description = "product_description"
+store_name = "store_name"
+revenue = "sales_revenue"
+cogs = "cogs"
+discount = "discount_amount"
+discount_rate = "discount_percentage"
+inventory = "historical_inventory_quantity"
+latest_inventory = "latest_inventory_quantity"
+last_replenishment = "last_replenishment_date"
+last_sale = "last_sales_date"
+aging = "inventory_aging"
+discontinued = "discontinued"
+anomaly = "inventory_anomaly"
+active = "active_assortment"
+currency = "currency"
+unit = "unit"
+
+[catalog.columns]
+sku = "sku"
+brand = "brand"
+category = "category"
+country = "country"
+currency = "currency"
+price = "price"
+promotion = "promotion"
+attributes = "attributes"
+
+[forecast]
+horizons = [4, 8, 12]
+min_training_weeks = 12
+min_validation_origins = 3
+annual_training_weeks = 104

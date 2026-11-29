@@ -20,7 +20,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $Bin = if ($IsWindows) { ".venv/Scripts" } else { ".venv/bin" }
           (Join-Path $env:GITHUB_WORKSPACE $Bin) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt -r requirements-parquet.txt
       - run: python -m pip check
       - run: python -m scripts.check_language
       - run: python -m pytest -q
@@ -30,3 +30,8 @@ jobs:
         run: ./scripts/run_phase2.ps1 -Fixture
       - if: runner.os == 'Linux'
         run: python -m scripts.ingest_phase2 --fixture
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/run_phase22.ps1 -Fixture
+      - if: runner.os == 'Linux'
+        run: python -m scripts.ingest_phase22 --fixture

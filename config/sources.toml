@@ -1,6 +1,11 @@
 # Last attempted in the cloud on 2026-11-28 America/New_York (2026-11-29 UTC).
-# No external dataset or derivative is approved for public export in Phase 1.
+# External datasets and derivatives are withheld from public export.
 [cosmetics]
+version = "Unverified"
+publication_date = "Unverified or not applicable"
+observation_period = "October 2019 through February 2020 expected"
+provenance = "Historical logged purchase and engagement events"
+redistribution = "Withheld pending affirmative source-rights verification"
 url = "https://www.kaggle.com/datasets/mkechinov/ecommerce-events-history-in-cosmetics-shop"
 publisher = "mkechinov (listing account; upstream publisher unverified)"
 access_attempt = "2026-11-29"
@@ -57,6 +62,11 @@ limitations = "Reviews and product metadata cannot measure sales or demand"
 public_export = false
 
 [public_demo]
+version = "Versioned project configuration"
+publication_date = "Unverified or not applicable"
+observation_period = "Fictional configured dates"
+provenance = "SIMULATED outputs and ASSUMPTION inputs"
+redistribution = "Project demo aggregates only"
 url = "src/data/synthetic.py"
 publisher = "Project-authored deterministic generator"
 verification = "LOCAL_GENERATOR"
@@ -67,6 +77,11 @@ limitations = "Illustrative transactions only; no real business performance"
 public_export = true
 
 [fashion]
+version = "Mendeley record version 1"
+publication_date = "Unverified or not applicable"
+observation_period = "Unverified"
+provenance = "Source-reported sales summaries and stock intervals"
+redistribution = "Withheld pending affirmative source-rights verification"
 url = "https://data.mendeley.com/datasets/27x8mjm8k4/1"
 doi = "10.17632/27x8mjm8k4.1"
 publisher = "Mendeley Data listing; depositor and upstream provenance pending verification"
@@ -78,3 +93,31 @@ permissions = "Local ingestion subject to authorized acquisition; publication de
 limitations = "Actual schema, business grain, currency, return signs and stock interval semantics unverified"
 public_export = false
 active = true
+
+[extended_retail]
+url = "https://zenodo.org/records/19784493"
+publisher = "Zenodo record; depositor unverified"
+version = "Record 19784493; release version unverified"
+publication_date = "Unverified"
+observation_period = "December 2023 to April 2026 (preliminary, unverified)"
+provenance = "Source-reported retail observations; each fixture is SIMULATED"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+permissions = "Local analysis only after authorized acquisition"
+public_export = false
+redistribution = "Withheld pending affirmative source-rights verification"
+limitations = "Actual schema, counts, zero frequency, temporal fields, file equivalence and business grain unverified"
+
+[sephora_catalog]
+url = "Project 1 local authorized catalog export"
+publisher = "Sephora catalog context; upstream export and terms unverified"
+version = "November 2026 snapshot expected"
+publication_date = "Unverified"
+observation_period = "November 2026 expected"
+provenance = "Catalog observations; each fixture is SIMULATED"
+verification = "LOCAL_SOURCE_UNAVAILABLE"
+license = "UNVERIFIED"
+permissions = "Reuse the authorized local Project 1 export under its existing terms"
+public_export = false
+redistribution = "Withheld pending affirmative source-rights verification"
+limitations = "Catalog data alone cannot support unit sales, stock, demand, or causal inference"
