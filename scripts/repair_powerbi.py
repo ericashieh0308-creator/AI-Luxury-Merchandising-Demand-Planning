@@ -15,6 +15,7 @@ from src.forecasting.experiment import json_file
 from src.forecasting.snapshot import read_json
 from src.presentation import powerbi
 from src.presentation.data import DEMO, load_public
+from src.presentation.kpis import reconcile
 from src.presentation.workflow import local_observed
 
 
@@ -43,6 +44,7 @@ def repair(phase6, planning, output, validation_root, *, public_only=False):
     ensure_private(output)
     ensure_private(validation_root)
     bundle = load_public()
+    kpis = reconcile(bundle["tables"])
     private = None if public_only else available_private(phase6, planning)
     inputs = {"approved_synthetic_sha256": digest(DEMO / "bundle.json"),
               "private_sha256": private[0] if private else None, "pbip_format": powerbi.PROJECT_FORMAT,
@@ -61,7 +63,7 @@ def repair(phase6, planning, output, validation_root, *, public_only=False):
             staged.mkdir()
             projects = {mode: powerbi.build(staged / mode / "PowerBI", bundle, observed)
                         for mode, observed in modes.items()}
-            json_file(staged / "repair_manifest.json", {"inputs": inputs, "projects": projects})
+            json_file(staged / "repair_manifest.json", {"inputs": inputs, "projects": projects, "kpi_reconciliation": kpis})
             staged.rename(target)
     validation_root.mkdir(parents=True, exist_ok=True)
     local = Path(mkdtemp(dir=validation_root, prefix="r-"))
@@ -73,8 +75,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--phase6", type=Path, default=ROOT / "output/phase6")
     parser.add_argument("--planning", type=Path, default=ROOT / "output/phase45")
-    parser.add_argument("--output", type=Path, default=ROOT / "output/powerbi-repair")
-    parser.add_argument("--validation-root", type=Path, default=ROOT / "output/powerbi-local")
+    parser.add_argument("--output", type=Path, default=ROOT / "output/pbi-premium")
+    parser.add_argument("--validation-root", type=Path, default=ROOT / "output/pbi-premium-local")
     parser.add_argument("--public-only", action="store_true")
     parser.add_argument("--no-open", action="store_true")
     args = parser.parse_args()
@@ -83,7 +85,8 @@ def main():
             raise ValueError("Power BI Desktop launch requires Windows. Use --no-open for static validation.")
         package, configured = repair(args.phase6, args.planning, args.output, args.validation_root,
                                      public_only=args.public_only)
-        print(f"Corrected portable Power BI package: {package}")
+        print(f"Premium portable Power BI package: {package}")
+        print("Canonical KPI reconciliation passed against the synthetic presentation inputs.")
         for mode, path in configured.items():
             print(f"Fresh {mode} validation project: {path}")
         if not args.no_open:

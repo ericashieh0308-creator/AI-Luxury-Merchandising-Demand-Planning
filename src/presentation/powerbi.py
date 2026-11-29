@@ -4,6 +4,7 @@ import csv
 from pathlib import Path
 from hashlib import sha256
 from datetime import date
+from decimal import Decimal
 from math import isfinite
 import re
 from uuid import NAMESPACE_URL, uuid5
@@ -14,7 +15,7 @@ from src.forecasting.snapshot import read_json
 from src.data.pipeline import digest
 from src.presentation.data import SPECS, columns
 from src.presentation.pbip_schema import EDITOR, PAGE, PAGES as PAGES_SCHEMA, PBIP, PBIR, PBISM, REPORT, THEME, VERSION, VISUAL, SCHEMA_DIR, validate_file
-from src.presentation.design import BURGUNDY, CHAMPAGNE, ESPRESSO, IVORY, PAGES, SAGE, WHITE
+from src.presentation.design import CHAMPAGNE, ESPRESSO, IVORY, SAGE, WHITE
 
 NAME = "Luxury_Merchandising"
 PROJECT_FORMAT = "PBIP-1.0-PBIR-4.0-Enhanced-2.0.0-TMDL-4.0"
@@ -24,6 +25,35 @@ TYPES = {"s": ("string", "type text"), "i": ("int64", "Int64.Type"),
          "d": ("dateTime", "type date")}
 DIMENSIONS = {"Product": {"sku": "s", "category": "s"}, "Store": {"store": "s"},
               "Scenario": {"scenario": "s"}, "Policy": {"policy": "s"}, "Calendar": {"day": "d"}}
+MODEL_DIMENSIONS = DIMENSIONS | {"ForecastHorizon": {"horizon_weeks": "i"}}
+RATIOS = {"fill_rate", "cycle_service_level", "budget_utilization", "gross_margin", "wape",
+          "interval_coverage", "zero_sales_frequency", "positive_sales_frequency", "category_contribution", "sell_through", "delta_vs_base_fill_rate"}
+HEADINGS = {"sku": "SKU", "series_key": "SKU", "abc": "Value class", "xyz": "Variability class",
+            "mae": "MAE", "rmse": "RMSE", "wape": "WAPE", "mase": "MASE",
+            "mae_fva_vs_naive": "MAE gain vs. naive", "bias": "Signed bias",
+            "cogs_usd": "COGS (USD)", "simulated_revenue_usd": "Modeled revenue (USD)",
+            "working_capital_inventory_proxy_usd": "Inventory investment (USD)",
+            "prediction": "Forecast units", "actual": "Historical units", "lower": "Lower bound",
+            "upper": "Upper bound", "parsed_amount_source_units": "Amount (source units)",
+            "horizon_weeks": "Horizon (weeks)", "week_start": "Week starting", "day": "Date",
+            "day_key": "Date", "scenario_label": "Scenario", "policy_label": "Policy",
+            "adi": "Average demand interval", "cv2": "Squared coefficient of variation",
+            "source_reference": "Evidence file", "net_sales_or_cogs_usd": "Sales or COGS (USD)"}
+POLICY_LABELS = {"baseline": "Baseline", "forecast": "Forecast-driven", "optimized": "Optimized"}
+
+
+def money_fields(fields):
+    return {key: key.removesuffix("_cents") + "_usd" for key in fields if key.endswith("_cents")}
+
+
+def display_fields(rows, fields):
+    for source, target in money_fields(fields).items():
+        fields[target] = "n"
+        for row in rows:
+            value = row[source]
+            row[target] = None if value is None else Decimal(str(value)) / 100
+
+
 DAY_FIELDS = ("week_start", "target_week", "period")
 GRAINS = {
     "assortment": "scenario evaluation policy sku store", "inventory": "scenario evaluation policy sku store week_start",
@@ -113,16 +143,44 @@ def normalize(bundle, observed=None):
                 target[label] = value
             tables[name].append(target)
     for name, spec in DIMENSIONS.items():
-        types[name] = spec
+        types[name] = dict(spec)
         field = next(iter(spec))
         tables[name] = [{field: item} | ({"category": categories.get(item, "Unclassified")} if name == "Product" else {})
                         for item in sorted(values[name])]
+    types["Policy"]["policy_label"] = "s"
+    for row in tables["Policy"]:
+        row["policy_label"] = POLICY_LABELS[row["policy"]]
+    types["ForecastHorizon"] = MODEL_DIMENSIONS["ForecastHorizon"]
+    horizon_tables = [name for name, fields in types.items() if name.startswith("F_") and "horizon_weeks" in fields]
+    horizons = {row["horizon_weeks"] for name in horizon_tables for row in tables[name]}
+    tables["ForecastHorizon"] = [{"horizon_weeks": item} for item in sorted(horizons)]
+    links.extend((name, "horizon_weeks", "ForecastHorizon", "horizon_weeks") for name in horizon_tables)
     if observed is not None:
         types["ObservedDescriptive"] = {
             "domain": "s", "level": "s", "entity_key": "s", "store_key": "s", "currency": "s",
             "records": "i", "parsed_amount_x10000_source_scale": "i", "limitation": "s",
         }
         tables["ObservedDescriptive"] = [{k: row.get(k) for k in types["ObservedDescriptive"]} for row in observed]
+        types["ObservedDescriptive"]["parsed_amount_source_units"] = "n"
+        for row in tables["ObservedDescriptive"]:
+            amount = row["parsed_amount_x10000_source_scale"]
+            row["parsed_amount_source_units"] = None if amount is None else Decimal(amount) / 10000
+    for name, fields in types.items():
+        display_fields(tables[name], fields)
+        if "scenario" in fields:
+            fields["scenario_label"] = "s"
+            for row in tables[name]:
+                scenario = row["scenario"]
+                row["scenario_label"] = scenario.replace("_", " ").capitalize() if scenario else None
+        if name.startswith("F_") and "policy" in fields:
+            fields["policy_label"] = "s"
+            for row in tables[name]:
+                row["policy_label"] = POLICY_LABELS[row["policy"]]
+        if name == "F_finance":
+            fields["quarter"] = "s"
+            for row in tables[name]:
+                year, month = row["period"].split("-")
+                row["quarter"] = f"{year} Q{(int(month) - 1) // 3 + 1}"
     for name, column, dimension, pk in links:
         ids = {row[pk] for row in tables[dimension]}
         if len(ids) != len(tables[dimension]) or any(row[column] not in ids and row[column] is not None for row in tables[name]):
@@ -146,8 +204,11 @@ def table_tmdl(name, types, declared):
         native, m_type = TYPES[kind]
         content.extend(("", f"\tcolumn {name_col}", f"\t\tdataType: {native}",
                         "\t\tsummarizeBy: none", f"\t\tsourceColumn: {name_col}"))
-        if kind == "d":
-            content.append("\t\tformatString: yyyy-MM-dd")
+        fmt = column_format(name_col, kind)
+        if fmt:
+            content.append(f"\t\tformatString: {fmt}")
+        if name_col.endswith("_cents") or name_col == "parsed_amount_x10000_source_scale":
+            content.append("\t\tisHidden")
         transforms.append('{"' + name_col + '", ' + m_type + '}')
     content.extend(("", f"\tpartition {name} = m", "\t\tmode: import", "\t\tsource =",
                     "\t\t\t\tlet",
@@ -159,56 +220,300 @@ def table_tmdl(name, types, declared):
     return "\n".join(content)
 
 
-def field(table, prop, measure=False):
-    heading = prop if measure else prop.replace("_", " ").title()
-    return {"field": {"Measure" if measure else "Column": {"Expression": {"SourceRef": {"Entity": table}},
-                                                           "Property": prop}},
-            "queryRef": f"{table}.{prop}", "nativeQueryRef": heading}
+def column_format(column, kind):
+    if column.endswith("_usd"):
+        return "$#,0.00;($#,0.00);$0.00"
+    if column in RATIOS:
+        return "0.0%"
+    return {"d": "mmm d, yyyy", "i": "#,0", "n": "#,0.00##"}.get(kind)
+
+
+def field(table, prop, measure=False, aggregate=None):
+    heading = prop if measure else HEADINGS.get(prop, prop.removesuffix("_usd").replace("_", " ").capitalize())
+    if prop.endswith("_usd") and prop not in HEADINGS:
+        heading += " (USD)"
+    expression = {"Measure" if measure else "Column": {
+        "Expression": {"SourceRef": {"Entity": table}}, "Property": prop}}
+    query = f"{table}.{prop}"
+    if aggregate:
+        name, code = {"sum": ("Sum", 0), "average": ("Avg", 1), "count": ("CountNonNull", 5)}[aggregate]
+        expression = {"Aggregation": {"Expression": expression, "Function": code}}
+        query = f"{name}({query})"
+    return {"field": expression, "queryRef": query, "nativeQueryRef": heading, "displayName": heading}
 
 
 def literal(value):
     return {"expr": {"Literal": {"Value": value}}}
 
 
-def visual(path, name, role, rectangle, bindings=None, title=None, paragraph=None):
+def quoted(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def categorical_filters(table, filters):
+    return {"filters": [
+        {"name": f"Scope{idx}", "field": field(table, column)["field"], "type": "Categorical",
+         "howCreated": "User", "filter": {"Version": 2, "From": [{"Name": "f", "Entity": table, "Type": 0}],
+           "Where": [{"Condition": {"In": {"Expressions": [{"Column": {
+               "Expression": {"SourceRef": {"Source": "f"}}, "Property": column}}],
+               "Values": [[{"Literal": {"Value": f"{item}L" if isinstance(item, int) else quoted(item)}}]
+                          for item in values]}}}]}}
+        for idx, (column, values) in enumerate(filters.items(), 1)
+    ]}
+
+
+def visual(path, name, role, rectangle, bindings=None, title=None, paragraph=None, scope=None, sort=None):
     (path / name).mkdir(parents=True, exist_ok=True)
     x, y, w, h = rectangle
-    box = {"visualType": role, "drillFilterOtherVisuals": True}
+    box = {"visualType": role, "drillFilterOtherVisuals": role not in {"textbox", "card"}}
     if bindings:
         box["query"] = {"queryState": {key: {"projections": refs} for key, refs in bindings.items()}}
+    if sort:
+        projection, direction = sort
+        box["query"]["sortDefinition"] = {"sort": [{"field": projection["field"], "direction": direction}],
+                                          "isDefaultSort": False}
     if title:
         box["visualContainerObjects"] = {"title": [{"properties": {
-            "show": literal("true"), "text": literal("'" + title.replace("'", "''") + "'"), "fontSize": literal("16D"),
+            "show": literal("true"), "text": literal(quoted(title)),
+            "fontSize": literal("14D" if role in {"card", "slicer"} else "16D"),
         }}]}
     if paragraph:
-        box["objects"] = {"general": [{"properties": {"paragraphs": [{"textRuns": [{
-            "value": paragraph[0], "textStyle": {"fontSize": f"{paragraph[1]}pt"},
-        }]}]}}]}
+        value, size = paragraph
+        style = {"fontSize": f"{size}pt", "fontFamily": "Segoe UI", "color": ESPRESSO}
+        if name == "Heading":
+            style["fontWeight"] = "bold"
+        box["objects"] = {"general": [{"properties": {"paragraphs": [{"textRuns": [
+            {"value": value, "textStyle": style}]}]}}]}
     if role == "slicer":
-        box["objects"] = {"data": [{"properties": {"mode": literal("'Dropdown'")}}]}
+        box["objects"] = {"data": [{"properties": {"mode": literal("'Dropdown'")}}],
+                          "header": [{"properties": {"show": literal("false")}}]}
+    if role == "card":
+        box["objects"] = {"labels": [{"properties": {"fontSize": literal("34D"),
+                                                      "labelDisplayUnits": literal("1D")}}],
+                          "categoryLabels": [{"properties": {"show": literal("false")}}]}
     json_file(path / name / "visual.json", {
         "$schema": VISUAL, "name": name,
         "position": {"x": x, "y": y, "width": w, "height": h, "z": y*10+x, "tabOrder": y*10+x},
         "visual": box,
+        **({"filterConfig": categorical_filters(*scope)} if scope else {}),
     })
 
 
-COLUMNS = {
-    "policy": "scenario evaluation policy demand_units sold_units fill_rate total_relevant_cost_cents",
-    "assortment": "scenario sku category abc xyz segment simulated_revenue_cents priority",
-    "forecast": "series_key horizon_weeks target_week model prediction lower upper interval_status",
-    "accuracy": "series_key horizon_weeks model mae wape bias interval_coverage",
-    "inventory": "scenario sku week_start ending_units weeks_of_supply excess_inventory_cents health_status",
-    "risk": "scenario sku week_start potential_stockout excess_inventory_cents",
-    "replenishment": "scenario sku week_start requested_units recommended_order_units safety_stock_units review_status",
-    "optimizer": "scenario week_start status budget_cents purchase_cents budget_utilization unallocated_units",
-    "finance": "scenario period simulated_revenue_cents cogs_cents gross_profit_cents gross_margin working_capital_inventory_proxy_cents",
-    "scenario": "scenario evaluation planning_revenue_cents gross_profit_cents fill_rate total_relevant_cost_cents",
-    "actions": "scenario severity description suggested_owner review_status recommended_action",
-    "otb": "scenario period basis planned_receipts_cents open_to_buy_cents",
-    "sensitivity": "scenario delta_vs_base_gross_profit_cents delta_vs_base_fill_rate delta_vs_base_total_relevant_cost_cents",
-    "allocation": "scenario sku week_start recommended_order_units order_cost_cents unallocated_units",
+DASHBOARD_PAGES = (
+    ("Executive Overview", "SIMULATED   |   Base holdout policies use matched demand. Margin and investment use the optimized base plan."),
+    ("Sales and Assortment", "SIMULATED   |   Base planning revenue and assortment mix. Any private observed extract is shown separately."),
+    ("ABC-XYZ Segmentation", "SIMULATED   |   Base planning assortment by commercial value and demand variability."),
+    ("Demand Forecasting", "SYNTHETIC FORECAST   |   Holdout actuals are synthetic historical observations. Intervals use development residuals."),
+    ("Forecast Performance", "SYNTHETIC HOLDOUT   |   Select a horizon. Blank metrics are unavailable. The leaderboard uses development folds."),
+    ("Inventory Health", "SIMULATED   |   Potential stockouts are modeled risks. Coverage may be unavailable at the end of the horizon."),
+    ("Replenishment Planning", "SIMULATED   |   Compare modeled inventory position and reorder thresholds. Purchasing requires human approval."),
+    ("Purchasing Optimization", "SIMULATED   |   Weekly solver evidence uses the base plan. Policy results use matched base holdout demand."),
+    ("Financial Planning and Open-to-Buy", "SIMULATED USD   |   Base plan. Quarter totals sum available months. Inventory investment is a period-end balance."),
+    ("Scenario and Sensitivity Analysis", "SIMULATED   |   Scenario outcomes and one-at-a-time sensitivities are conditional on planning assumptions."),
+    ("Management Actions and Planning Copilot", "SIMULATED   |   Review the evidence, assign ownership, and obtain approval before making purchasing decisions."),
+    ("Data Quality and Governance", "GOVERNANCE   |   Readiness and publication restrictions apply across the portfolio."),
+)
+
+BINDING_ROLES = {
+    "textbox": (set(), set()), "slicer": ({"Values"}, set()), "card": ({"Values"}, set()),
+    "tableEx": ({"Values"}, set()), "lineChart": ({"Category", "Y"}, {"Series"}),
+    "clusteredBarChart": ({"Category", "Y"}, {"Series"}),
+    "clusteredColumnChart": ({"Category", "Y"}, {"Series"}),
+    "pivotTable": ({"Rows", "Columns", "Values"}, set()),
 }
+LEFT, RIGHT = (24, 624), (660, 596)
+BASE_PLAN = {"scenario": ("base",), "evaluation": ("planning",), "policy": ("optimized",)}
+BASE_HOLDOUT = {"scenario": ("base",), "evaluation": ("holdout",)}
+
+
+def render_page(path, index, bundle, observed, declared):
+    def detail(name, table, fields, title, pos=(24, 437, 1232, 259), scope=None, order=None):
+        refs = [field(table, column) for column in fields.split()]
+        visual(path, name, "tableEx", pos, {"Values": refs}, title=title,
+               scope=(table, scope) if scope else None,
+               sort=(field(table, order), "Ascending") if order else None)
+
+    def chart(name, table, category, metrics, title, side=LEFT, *, row=(176, 247),
+              role="clusteredBarChart", scope=None, order=None, series=None):
+        x, width = side
+        y, height = row
+        cat = field(table, category)
+        values = [field(table, column, aggregate=operator) for column, operator in metrics]
+        bindings = {"Category": [cat], "Y": values}
+        if series:
+            bindings["Series"] = [field(table, series)]
+        visual(path, name, role, (x, y, width, height), bindings, title=title,
+               scope=(table, scope) if scope else None,
+               sort=(values[0], "Descending") if order == "value" else (cat, "Ascending"))
+
+    def slicer(name, table, column, title, x=24):
+        visual(path, name, "slicer", (x, 110, 244, 62), {"Values": [field(table, column)]}, title=title)
+
+    def note(name, message, pos, size=14):
+        visual(path, name, "textbox", pos, paragraph=(message, size))
+
+    if index == 1:
+        cards = (("Optimized Holdout Fill Rate", "Optimized fill rate"),
+                 ("Optimized Holdout Cost", "Optimized cost"),
+                 ("Modeled Gross Margin", "Plan gross margin"),
+                 ("Ending Investment", "Ending investment"))
+        for i, (measure, label) in enumerate(cards):
+            visual(path, f"Metric{i+1}", "card", (24 + i*311, 111, 299, 110),
+                   {"Values": [field(declared[measure][0], measure, True)]}, title=label)
+        t = "F_policy"
+        chart("Service", t, "policy_label", [("fill_rate", "average")], "Holdout fill rate by policy",
+              row=(233, 222), scope=BASE_HOLDOUT)
+        chart("Cost", t, "policy_label", [("total_relevant_cost_usd", "sum")], "Holdout relevant cost by policy",
+              RIGHT, row=(233, 222), scope=BASE_HOLDOUT)
+        detail("Detail", t, "policy_label demand_units sold_units fill_rate total_relevant_cost_usd",
+               "Matched holdout evidence", (24, 468, 744, 228), BASE_HOLDOUT)
+        policies = {r["policy"]: r for r in bundle["tables"]["policy"]
+                    if r["evaluation"] == "holdout" and r["scenario"] == "base"}
+        tie = all(policies["forecast"][k] == policies["optimized"][k]
+                  for k in ("fill_rate", "total_relevant_cost_cents"))
+        insight = ("Forecast-driven and optimized policies tie on fill rate and relevant cost."
+                   if tie else "Compare the forecast-driven and optimized results on both service and cost.")
+        note("Decision", insight + " Review the forward inventory commitment before releasing orders.",
+             (786, 477, 470, 174), 16)
+    elif index in {2, 3}:
+        t = "F_assortment"
+        slicer("CategoryFilter", "Product", "category", "Product category")
+        if index == 2:
+            chart("CategoryMix", t, "category", [("simulated_revenue_usd", "sum")], "Modeled revenue by category",
+                  scope=BASE_PLAN, order="value")
+            chart("ProductContribution", t, "sku", [("simulated_revenue_usd", "sum")], "Modeled revenue by SKU",
+                  RIGHT, scope=BASE_PLAN, order="value")
+        else:
+            visual(path, "SegmentationMatrix", "pivotTable", (24, 176, 624, 247), {
+                "Rows": [field(t, "abc")], "Columns": [field(t, "xyz")],
+                "Values": [field(t, "sku", aggregate="count")]},
+                title="SKU-store records by value and variability", scope=(t, BASE_PLAN))
+            chart("SegmentValue", t, "segment", [("simulated_revenue_usd", "sum")], "Modeled revenue by segment",
+                  RIGHT, scope=BASE_PLAN, order="value")
+        detail("Detail", t, "sku category simulated_revenue_usd category_contribution"
+               if index == 2 else "sku segment lifecycle priority recommendation",
+               "Assortment evidence" if index == 2 else "Segment actions",
+               (24, 437, 1232, 101 if observed is not None and index == 2 else 259), BASE_PLAN)
+        if index == 2 and observed is not None:
+            detail("Observed", "ObservedDescriptive", "domain level entity_key currency records parsed_amount_source_units limitation",
+                   "Private observed amounts in source units", (24, 550, 1232, 146))
+    elif index in {4, 5}:
+        t = "F_forecast" if index == 4 else "F_accuracy"
+        slicer("Horizon", "ForecastHorizon", "horizon_weeks", "Horizon (weeks)")
+        slicer("ProductFilter", "Product", "sku", "SKU", 282)
+        slicer("StoreFilter", "Store", "store", "Store", 540)
+        # Series is keyed by horizon so overlapping windows never sum across horizons.
+        if index == 4:
+            chart("Historical", "F_holdout", "day_key", [("actual", "sum")],
+                  "Synthetic historical demand by horizon", role="lineChart", series="horizon_weeks")
+            chart("Trajectory", t, "day_key", [("prediction", "sum")],
+                  "Forward synthetic demand by horizon", RIGHT, role="lineChart", series="horizon_weeks")
+            detail("Detail", t, "series_key store_key horizon_weeks day_key model prediction lower upper interval_status",
+                   "Weekly forecast and intervals by SKU and store", order="day_key")
+        else:
+            detail("Holdout", "F_holdout", "series_key store_key horizon_weeks day_key actual prediction naive_prediction",
+                   "Independent holdout and naive benchmark", (24, 176, 624, 247), order="day_key")
+            detail("Leaderboard", "F_leaderboard", "series_key horizon_weeks model mae wape selection_origins selected",
+                   "Development leaderboard (lower MAE ranks first)", (660, 176, 596, 247), order="mae")
+            detail("Detail", t, "series_key store_key horizon_weeks model wape mae rmse bias mase interval_coverage mae_fva_vs_naive",
+                   "Independent holdout diagnostics by SKU and store")
+    elif index == 6:
+        t = "F_inventory"
+        slicer("ScenarioFilter", "Scenario", "scenario_label", "Scenario")
+        slicer("ProductFilter", "Product", "sku", "SKU", 282)
+        slicer("StoreFilter", "Store", "store", "Store", 540)
+        scope = {"policy": ("optimized",)}
+        detail("Coverage", t, "scenario_label sku day_key ending_units weeks_of_supply days_of_inventory health_status",
+               "Weekly inventory coverage", (24, 176, 624, 247), scope, "day_key")
+        detail("Detail", "F_risk", "scenario_label sku store day_key potential_stockout excess_inventory_usd weeks_of_supply",
+               "Stockout and excess exposure by SKU and week", (660, 176, 596, 520), scope, "day_key")
+        note("Interpretation", "Prioritize weeks with a stockout flag or material excess. Review source timing before labeling aged stock. Verified inventory aging is unavailable in this extract.",
+             (24, 450, 624, 171), 16)
+    elif index == 7:
+        t = "F_replenishment"
+        slicer("ScenarioFilter", "Scenario", "scenario_label", "Scenario")
+        slicer("ProductFilter", "Product", "sku", "SKU", 282)
+        slicer("PolicyFilter", "Policy", "policy_label", "Policy", 540)
+        detail("Thresholds", t, "scenario_label policy_label sku day_key inventory_position_units reorder_point_units safety_stock_units",
+               "Reorder thresholds and inventory position", (24, 184, 1232, 238), order="day_key")
+        detail("Detail", t, "scenario_label policy_label sku store day_key requested_units recommended_order_units order_cost_usd review_status",
+               "Proposed purchases and review status", order="day_key")
+    elif index == 8:
+        chart("Spend", "F_optimizer", "day_key", [("budget_usd", "sum"), ("purchase_usd", "sum")],
+              "Weekly planned budget and spend", role="clusteredColumnChart", scope=BASE_PLAN)
+        detail("PolicyComparison", "F_policy", "policy_label fill_rate total_relevant_cost_usd",
+               "Matched base holdout trade-offs", (660, 176, 596, 247), BASE_HOLDOUT)
+        detail("Detail", "F_optimizer", "day_key status feasible budget_usd purchase_usd budget_utilization unallocated_units binding_constraints",
+               "Solver feasibility and operational constraints", (24, 437, 1232, 118), BASE_PLAN, "day_key")
+        detail("Allocations", "F_allocation", "day_key sku store recommended_order_units order_cost_usd unallocated_units",
+               "SKU allocations", (24, 565, 1232, 131), BASE_PLAN, "day_key")
+    elif index == 9:
+        t = "F_finance"
+        amounts = [("simulated_revenue_usd", "sum"), ("cogs_usd", "sum"), ("gross_profit_usd", "sum")]
+        chart("Monthly", t, "day_key", amounts, "Monthly P&L", row=(117, 219), role="clusteredColumnChart", scope=BASE_PLAN)
+        chart("Quarterly", t, "quarter", amounts, "Quarterly P&L from available months",
+              RIGHT, row=(117, 219), role="clusteredColumnChart", scope=BASE_PLAN)
+        detail("Detail", t, "day_key simulated_revenue_usd cogs_usd gross_profit_usd gross_margin working_capital_inventory_proxy_usd",
+               "Monthly margin and inventory investment", (24, 348, 1232, 147), BASE_PLAN, "day_key")
+        detail("OpenToBuy", "F_otb", "day_key basis opening_usd net_sales_or_cogs_usd markdown_usd ending_usd opening_order_commitments_usd planned_receipts_usd open_to_buy_usd",
+               "Open-to-buy bridge by month and valuation basis", (24, 507, 1232, 189), BASE_PLAN, "day_key")
+    elif index == 10:
+        chart("ScenarioMargin", "F_scenario", "scenario_label", [("gross_profit_usd", "sum")],
+              "Modeled gross profit by scenario", row=(117, 308), scope={"evaluation": ("planning",)}, order="value")
+        chart("SensitivityCost", "F_sensitivity", "scenario_label", [("delta_vs_base_total_relevant_cost_usd", "sum")],
+              "Relevant cost change versus base", RIGHT, row=(117, 308), order="value")
+        detail("Detail", "F_scenario", "scenario_label planning_revenue_usd gross_profit_usd gross_margin fill_rate working_capital_usd total_relevant_cost_usd",
+               "Scenario financial and service trade-offs", (24, 437, 1232, 121), {"evaluation": ("planning",)})
+        detail("Sensitivity", "F_sensitivity", "scenario_label delta_vs_base_gross_profit_usd delta_vs_base_fill_rate delta_vs_base_total_relevant_cost_usd",
+               "Sensitivity versus base", (24, 569, 1232, 127))
+    elif index == 11:
+        slicer("SeverityFilter", "F_actions", "severity", "Severity")
+        slicer("OwnerFilter", "F_actions", "suggested_owner", "Suggested owner", 282)
+        detail("Detail", "F_actions", "priority severity sku description suggested_owner recommended_action review_status financial_exposure_usd source_reference",
+               "Prioritized management action register", (24, 185, 1232, 341), order="priority")
+        evidence = bundle["copilot"]["answers"]["replenishment"]
+        note("Copilot", "\n\n".join((evidence["answer"], evidence["recommended_action"],
+              "Evidence: " + ", ".join(evidence["references"]))), (24, 540, 1232, 148), 15)
+    else:
+        note("Readiness", "Forecast readiness\n\nThe published forecasting experiments and holdout results use synthetic inputs. This report contains no production-ready observed forecasts. Observed sales can be intermittent and cannot be assumed to represent unconstrained demand.",
+             (24, 123, 624, 228), 17)
+        note("Limitations", "Source limitations\n\nThe Extended Retail CSV was selected for local analysis. Its discrepancy with the Parquet file remains unresolved. Currency, inventory timing, return policy, and discount semantics remain subject to verification.",
+             (660, 123, 596, 228), 17)
+        note("Publication", "Publication and approval\n\nThe public report uses approved synthetic data. Private third-party descriptive extracts stay local and disconnected. Financial and optimization outputs rely on assumptions. Operational recommendations require human approval.",
+             (24, 366, 624, 225), 17)
+        detail("Detail", "F_patterns", "series_key horizon_weeks pattern adi cv2 zero_sales_frequency positive_sales_frequency",
+               "Synthetic demand diagnostics", (660, 366, 596, 330))
+
+
+def report_theme():
+    def fill(color):
+        return {"solid": {"color": color}}
+
+    table_style = {"grid": [{"gridVertical": False, "rowPadding": 5, "textSize": 12}],
+                   "columnHeaders": [{"backColor": fill(IVORY), "fontColor": fill(ESPRESSO),
+                                      "fontFamily": "Segoe UI", "fontSize": 12, "bold": True, "wordWrap": True}],
+                   "values": [{"fontSize": 12, "fontFamily": "Segoe UI", "wordWrap": True}]}
+    axis_style = [{"fontSize": 11, "fontFamily": "Segoe UI", "labelColor": fill(ESPRESSO)}]
+    chart_style = {"categoryAxis": axis_style, "valueAxis": axis_style,
+                   "legend": [{"fontSize": 11, "fontFamily": "Segoe UI", "labelColor": fill(ESPRESSO)}]}
+    styles = {
+        "page": {"background": [{"color": fill(IVORY), "transparency": 0}]},
+        "tableEx": table_style,
+        "pivotTable": table_style | {"rowHeaders": [{"fontSize": 12, "fontFamily": "Segoe UI"}]},
+        "slicer": {"items": [{"textSize": 12, "fontFamily": "Segoe UI", "fontColor": fill(ESPRESSO),
+                              "background": fill(WHITE)}]},
+        **{chart: chart_style for chart in ("lineChart", "clusteredColumnChart", "clusteredBarChart")},
+    }
+    terracotta = "#9D4F40"
+    return {
+        "name": "Ivory and Champagne", "dataColors": [SAGE, CHAMPAGNE, terracotta, ESPRESSO],
+        "background": WHITE, "foreground": ESPRESSO, "tableAccent": SAGE,
+        "good": SAGE, "bad": terracotta, "neutral": CHAMPAGNE,
+        "textClasses": {"title": {"fontSize": 16, "fontFace": "Segoe UI", "color": ESPRESSO},
+                        "label": {"fontSize": 12, "fontFace": "Segoe UI", "color": ESPRESSO},
+                        "callout": {"fontSize": 34, "fontFace": "Segoe UI", "color": ESPRESSO}},
+        "visualStyles": {visual_type: {"*": properties} for visual_type, properties in styles.items()},
+    }
 
 
 def build(project, bundle, observed=None):
@@ -236,11 +541,7 @@ def build(project, bundle, observed=None):
             writer.writeheader()
             writer.writerows({key: str(value).lower() if type(value) is bool else value
                               for key, value in row.items()} for row in data)
-    theme = {"name": "Ivory and Champagne", "dataColors": [SAGE, CHAMPAGNE, BURGUNDY, ESPRESSO],
-             "background": IVORY, "foreground": ESPRESSO, "tableAccent": SAGE,
-             "textClasses": {"title": {"fontSize": 16, "fontFace": "Segoe UI", "color": ESPRESSO},
-                             "label": {"fontSize": 12, "fontFace": "Segoe UI", "color": ESPRESSO},
-                             "callout": {"fontSize": 34, "fontFace": "Segoe UI", "color": ESPRESSO}}}
+    theme = report_theme()
     resources = report / "StaticResources/RegisteredResources"
     resources.mkdir(parents=True, exist_ok=True)
     json_file(resources / "IvoryChampagne.json", theme)
@@ -257,70 +558,22 @@ def build(project, bundle, observed=None):
     json_file(report / "definition/version.json", {"$schema": VERSION, "version": "2.0.0"})
     p = report / "definition/pages"
     ordering = []
-    cues = (
-        "Compare matched holdout policies and check the forward investment separately.",
-        "Review modeled productivity by product and category before reallocating assortment.",
-        "Prioritize high-value segments and review aged stock before pricing actions.",
-        "Review the forward trajectory and use the table to inspect uncertainty.",
-        "Check model error and bias before using a forecast in a service decision.",
-        "Review weeks of supply alongside stock and timing evidence.",
-        "Investigate potential stockouts and excess exposures before reallocating units.",
-        "Check lead-time assumptions and order eligibility before approval.",
-        "Review feasibility, budget usage and product allocations together.",
-        "Use the monthly P&L and separate retail and cost open-to-buy bases.",
-        "Review price, demand, cost and service effects against the base scenario.",
-        "Assign an owner and review all consequential purchasing decisions.",
-    )
-    for index, (title, key) in enumerate(PAGES, start=1):
+    for index, (title, disclosure) in enumerate(DASHBOARD_PAGES, start=1):
         page = f"Page{index:02d}"
         ordering.append(page)
         directory = p / page
         directory.mkdir()
-        json_file(directory / "page.json", {"$schema": PAGE,
-                                             "name": page, "displayName": f"{index:02d} {title}", "displayOption": "FitToPage",
-                                             "height": 720, "width": 1280})
+        json_file(directory / "page.json", {"$schema": PAGE, "name": page,
+                  "displayName": f"{index:02d} {title}", "displayOption": "FitToPage",
+                  "height": 720, "width": 1280})
         container = directory / "visuals"
-        visual(container, "Heading", "textbox", (30, 18, 1190, 49), paragraph=(title, 26))
-        visual(container, "Provenance", "textbox", (30, 69, 1190, 40),
-               paragraph=(("SIMULATED | " + cues[index-1] + " Monetary detail uses cents."), 12))
-        fact = "F_" + key
-        filters = [(dim, column) for source, _, dim, column in links if source == fact]
-        for i, (dim, column) in enumerate(filters[:5]):
-            visible = "category" if index == 3 and dim == "Product" else column
-            visual(container, f"Slicer{i+1}", "slicer", (30+i*243, 114, 228, 66),
-                   {"Values": [field(dim, visible)]}, title={"Calendar": "Date", "Product": "Category" if visible == "category" else "Product"}.get(dim, dim))
-        if key in {"forecast", "accuracy"}:
-            visual(container, "Horizon", "slicer", (760, 114, 228, 66), {"Values": [field(fact, "horizon_weeks")]}, title="Horizon (weeks)")
-        dashboard = ("Optimized Holdout Fill Rate", "Optimized Holdout Cost", "Modeled Gross Margin", "Ending Investment")
-        if index == 1:
-            for i, label in enumerate(dashboard):
-                visual(container, f"Metric{i+1}", "card", (30+i*310, 188, 291, 105),
-                       {"Values": [field(declared[label][0], label, True)]}, title=label)
-        top = 306 if index == 1 else 190
-        height = 258 if index in {9, 10, 11} else (378 if index == 1 else 493)
-        if index == 4:
-            visual(container, "Trajectory", "lineChart", (30, 190, 1210, 235), {
-                "Category": [field("Calendar", "day")],
-                "Y": [field("F_forecast", "Forecast Units", True)],
-            }, title="Weekly forecast in selected scope")
-            top, height = 440, 243
-        visual(container, "Detail", "tableEx", (30, top, 1210, height),
-               {"Values": [field(fact, col) for col in COLUMNS[key].split()]}, title="Synthetic planning evidence")
-        extra = {9: "allocation", 10: "otb", 11: "sensitivity", 2: "observed" if observed is not None else None}.get(index)
-        if extra == "observed":
-            # The private descriptive domain is a separate disconnected query.
-            value = read_json(container / "Detail/visual.json")
-            value["position"]["height"] = 230
-            json_file(container / "Detail/visual.json", value)
-            visual(container, "Observed", "tableEx", (30, 431, 1210, 252), {"Values": [
-                field("ObservedDescriptive", col) for col in types["ObservedDescriptive"]]}, title="Private observed extract in source scale")
-        elif extra:
-            visual(container, "Supporting", "tableEx", (30, 459, 1210, 224),
-                   {"Values": [field("F_" + extra, col) for col in COLUMNS[extra].split()]}, title=extra.upper() + " detail")
+        visual(container, "Heading", "textbox", (24, 14, 1232, 55), paragraph=(title, 28))
+        visual(container, "Provenance", "textbox", (24, 70, 1232, 38), paragraph=(disclosure, 13))
+        render_page(container, index, bundle, observed, declared)
     json_file(p / "pages.json", {"$schema": PAGES_SCHEMA,
                                  "pageOrder": ordering, "activePageName": ordering[0]})
     json_file(project / "model_contract.json", {
-        "dimensions": DIMENSIONS, "columns": types, "many_to_one": links, "fact_grains": GRAINS,
+        "dimensions": MODEL_DIMENSIONS, "columns": types, "many_to_one": links, "fact_grains": GRAINS,
         "measures": {key: {"table": row[0], "dax": row[1], "format": row[2]} for key, row in declared.items()},
         "observed_disconnected": observed is not None, "project_format": PROJECT_FORMAT,
     })
@@ -439,20 +692,28 @@ def verify_model(project, model, contract):
                             raise ValueError("Invalid logical value")
                     except ValueError as error:
                         raise ValueError(f"Power Query type check failed for {name}.{field}") from error
+                conversions = [(source, target, 100) for source, target in money_fields(fields).items()]
+                if name == "ObservedDescriptive":
+                    conversions.append(("parsed_amount_x10000_source_scale", "parsed_amount_source_units", 10000))
+                for source, target, scale in conversions:
+                    if ((not row[source] and row[target]) or (row[source] and (
+                        not row[target] or Decimal(row[target]) != Decimal(row[source]) / scale
+                    ))):
+                        raise ValueError(f"Incorrect financial display units in {name}.{target}")
             if name.startswith("F_"):
                 grain = GRAINS[name[2:]].split()
                 if len({tuple(row[field] for field in grain) for row in records}) != len(records):
                     raise ValueError("Power BI CSV contains duplicate fact keys")
             data[name] = records
     defaults = {"product_key": "Product", "store_key_dim": "Store", "scenario_key": "Scenario",
-                "policy_key": "Policy", "day_key": "Calendar"}
-    required_links = {(table, field, dimension, next(iter(DIMENSIONS[dimension])))
+                "policy_key": "Policy", "day_key": "Calendar", "horizon_weeks": "ForecastHorizon"}
+    required_links = {(table, field, dimension, next(iter(MODEL_DIMENSIONS[dimension])))
                       for table, fields in columns.items() if table.startswith("F_")
                       for field, dimension in defaults.items() if field in fields}
     if {tuple(link) for link in links} != required_links:
         raise ValueError("Power BI relationship set is incomplete or unexpected")
     for fact, fk, dimension, pk in links:
-        if (not fact.startswith("F_") or dimension not in DIMENSIONS or pk != next(iter(DIMENSIONS[dimension]))
+        if (not fact.startswith("F_") or dimension not in MODEL_DIMENSIONS or pk != next(iter(MODEL_DIMENSIONS[dimension]))
                 or fk not in columns.get(fact, {})):
             raise ValueError("Invalid semantic model relationship")
         ids = {row[pk] for row in data[dimension]}
@@ -469,6 +730,81 @@ def verify_model(project, model, contract):
         measure_refs = re.findall(r"(?<![\w'])\[([^\]]+)\]", dax)
         if any(reference not in declared for reference in measure_refs):
             raise ValueError("Unresolved DAX measure")
+
+
+def verify_visual_format(visual):
+    role = visual["visualType"]
+    object_keys = {"textbox": {"general"}, "slicer": {"data", "header"},
+                   "card": {"labels", "categoryLabels"}}
+    if role not in BINDING_ROLES or set(visual.get("objects", {})) != object_keys.get(role, set()):
+        raise ValueError("Unsupported visual role or formatting properties")
+    container = visual.get("visualContainerObjects", {})
+    if set(container) != (set() if role == "textbox" else {"title"}):
+        raise ValueError("Unsupported visual container labels")
+    for title in container.get("title", []):
+        if set(title["properties"]) != {"show", "text", "fontSize"}:
+            raise ValueError("Unsupported visual title properties")
+    if role == "card" and visual["objects"]["categoryLabels"] != [
+        {"properties": {"show": literal("false")}}
+    ]:
+        raise ValueError("Duplicate KPI label")
+
+
+def verify_visual_bindings(document, contract):
+    visual = document["visual"]
+    role = visual["visualType"]
+    query = visual.get("query", {})
+    bindings = query.get("queryState", {})
+    required, optional = BINDING_ROLES[role]
+    if not required <= set(bindings) <= required | optional or any(
+        not group["projections"] for group in bindings.values()
+    ):
+        raise ValueError("Missing or incompatible visual query roles")
+
+    def reference(expression):
+        kind, ref = next(iter(expression.items()))
+        operation = None
+        if kind == "Aggregation":
+            operation = ref["Function"]
+            kind, ref = next(iter(ref["Expression"].items()))
+        table = ref.get("Expression", {}).get("SourceRef", {}).get("Entity")
+        prop = ref.get("Property")
+        dtype = contract["columns"].get(table, {}).get(prop)
+        if (kind == "Measure" and contract["measures"].get(prop, {}).get("table") == table
+                and operation is None):
+            return
+        if kind != "Column" or dtype is None:
+            raise ValueError("Broken visual field reference")
+        if prop.endswith("_cents") or prop == "parsed_amount_x10000_source_scale":
+            raise ValueError("Incorrect financial display units")
+        if operation not in {None, 0, 1, 5} or operation in {0, 1} and dtype not in {"i", "n"}:
+            raise ValueError("Invalid aggregation for visual field")
+
+    projected = []
+    for name, binding in bindings.items():
+        for projection in binding["projections"]:
+            expression = projection["field"]
+            reference(expression)
+            projected.append(expression)
+            if name == "Y" and not {"Measure", "Aggregation"} & expression.keys():
+                raise ValueError("Chart metric needs an explicit aggregation or measure")
+    for order in query.get("sortDefinition", {}).get("sort", []):
+        reference(order["field"])
+        if order["field"] not in projected:
+            raise ValueError("Visual sort field must be projected")
+    filter_config = document.get("filterConfig", {})
+    for item in filter_config.get("filters", []):
+        expression = item["field"]
+        reference(expression)
+        ref = expression["Column"]
+        table = ref["Expression"]["SourceRef"]["Entity"]
+        rule = item.get("filter", {})
+        conditions = rule.get("Where", [])
+        condition = conditions[0].get("Condition", {}).get("In", {}) if len(conditions) == 1 else {}
+        if rule.get("From") != [{"Name": "f", "Entity": table, "Type": 0}] or condition.get("Expressions") != [
+            {"Column": {"Expression": {"SourceRef": {"Source": "f"}}, "Property": ref["Property"]}}
+        ] or not condition.get("Values"):
+            raise ValueError("Broken categorical filter reference")
 
 
 def validate(project):
@@ -489,7 +825,7 @@ def validate(project):
         raise ValueError("Invalid report or semantic model reference")
     report_definition = validate_file(report / "definition/report.json", REPORT)
     definitions = validate_file(pages / "pages.json", PAGES_SCHEMA)
-    if (len(definitions["pageOrder"]) != 12 or len(set(definitions["pageOrder"])) != 12
+    if (definitions["pageOrder"] != [f"Page{index:02d}" for index in range(1, 13)]
             or definitions["activePageName"] not in definitions["pageOrder"]):
         raise ValueError("Invalid navigation or page order")
     verify_theme(project, report, report_definition)
@@ -503,7 +839,10 @@ def validate(project):
             raise ValueError("Invalid page schema or canvas")
         boxes = []
         visual_dirs = list((pages / page / "visuals").iterdir())
-        if not {"Heading", "Provenance", "Detail"} <= {item.name for item in visual_dirs}:
+        required = {"Heading", "Provenance", "Detail"}
+        if page == "Page01":
+            required |= {"Metric1", "Metric2", "Metric3", "Metric4", "Service", "Cost", "Decision"}
+        if not required <= {item.name for item in visual_dirs}:
             raise ValueError("Report page is missing mandatory visuals")
         for folder in visual_dirs:
             path = folder / "visual.json"
@@ -512,17 +851,7 @@ def validate(project):
                 raise ValueError("Invalid PBIR visual identity")
             visual_definition = value["visual"]
             role = visual_definition["visualType"]
-            object_keys = {"textbox": {"general"}, "slicer": {"data"}, "lineChart": set(),
-                           "card": set(), "tableEx": set()}
-            if (role not in object_keys or set(visual_definition.get("objects", {})) != object_keys[role]
-                    or set(visual_definition.get("visualContainerObjects", {})) - {"title"}):
-                raise ValueError("Unsupported visual role or formatting properties")
-            for title in visual_definition.get("visualContainerObjects", {}).get("title", []):
-                if set(title["properties"]) != {"show", "text", "fontSize"}:
-                    raise ValueError("Unsupported visual title properties")
-            keys = set(visual_definition.get("query", {}).get("queryState", {}))
-            if keys != (set() if role == "textbox" else {"Category", "Y"} if role == "lineChart" else {"Values"}):
-                raise ValueError("Incompatible visual query roles")
+            verify_visual_format(visual_definition)
             position = value["position"]
             x, y, w, h = (position[key] for key in ("x", "y", "width", "height"))
             if min(x, y) < 0 or min(w, h) <= 0 or x+w > 1280 or y+h > 720 or any(
@@ -530,14 +859,13 @@ def validate(project):
             ):
                 raise ValueError("Visual layout overlaps or clips the canvas")
             boxes.append((x, y, w, h))
-            for binding in value["visual"].get("query", {}).get("queryState", {}).values():
-                for projection in binding["projections"]:
-                    kind, ref = next(iter(projection["field"].items()))
-                    entity = ref["Expression"]["SourceRef"]["Entity"]
-                    key = ref["Property"]
-                    if (kind == "Measure" and contract["measures"].get(key, {}).get("table") != entity
-                            or kind == "Column" and key not in contract["columns"].get(entity, {})):
-                        raise ValueError("Broken visual field reference")
+            if role == "card" and (w < 260 or h < 100):
+                raise ValueError("KPI card container can clip its label or value")
+            verify_visual_bindings(value, contract)
+            if page == "Page01" and value["name"] in {"Service", "Cost", "Detail"} and value.get(
+                "filterConfig"
+            ) != categorical_filters("F_policy", BASE_HOLDOUT):
+                raise ValueError("Executive policy comparison must use the matched base holdout")
             count += 1
     return {"pages": 12, "visuals": count, "relationships": len(contract["many_to_one"]),
             "measures": len(contract["measures"]), "official_schema_documents": count + 21,

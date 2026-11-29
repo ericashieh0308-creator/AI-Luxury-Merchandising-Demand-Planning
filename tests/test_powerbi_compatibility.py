@@ -129,3 +129,53 @@ def test_repair_reuses_phase6_input_and_leaves_artifacts_untouched(tmp_path, mon
     (report(package / "public/PowerBI") / "definition/version.json").unlink()
     with pytest.raises(ValueError, match="Missing required file"):
         repair_powerbi.repair(*options)
+
+
+@pytest.mark.parametrize(("file", "mutation", "message"), [
+    ("Page01/visuals/Metric1/visual.json", lambda d: d["position"].update(height=55), "KPI card container"),
+    ("Page01/visuals/Metric1/visual.json", lambda d: d["visual"]["objects"]["categoryLabels"][0]["properties"].update(
+        show=powerbi.literal("true")), "Duplicate KPI label"),
+    ("Page01/visuals/Cost/visual.json", lambda d: d["visual"]["query"]["queryState"].pop("Y"), "visual query roles"),
+    ("Page01/visuals/Cost/visual.json", lambda d: d.pop("filterConfig"), "matched base holdout"),
+    ("Page01/visuals/Detail/visual.json", lambda d: d["visual"]["query"]["queryState"]["Values"]["projections"][-1][
+        "field"]["Column"].update(Property="total_relevant_cost_cents"), "Incorrect financial display units"),
+    ("Page01/visuals/Decision/visual.json", lambda d: d["position"].update(x=1270), "clips the canvas"),
+    ("pages.json", lambda d: d.update(activePageName="MissingPage"), "Invalid navigation"),
+])
+def test_premium_report_regressions(project, file, mutation, message):
+    modify(report(project) / "definition/pages" / file, mutation)
+    with pytest.raises(ValueError, match=message):
+        powerbi.validate(project)
+
+
+def test_premium_preserves_financial_precision_and_forecast_scope(project):
+    import csv
+    from decimal import Decimal
+
+    with (project / "Data/F_policy.csv").open(encoding="utf-8", newline="") as handle:
+        holdout = {row["policy"]: row for row in csv.DictReader(handle)
+                   if row["scenario"] == "base" and row["evaluation"] == "holdout"}
+    assert set(holdout) == {"baseline", "forecast", "optimized"}
+    for row in holdout.values():
+        assert Decimal(row["total_relevant_cost_usd"]) * 100 == int(row["total_relevant_cost_cents"])
+    assert holdout["forecast"]["fill_rate"] == holdout["optimized"]["fill_rate"]
+    assert holdout["forecast"]["total_relevant_cost_usd"] == holdout["optimized"]["total_relevant_cost_usd"]
+    decision = report(project) / "definition/pages/Page01/visuals/Decision/visual.json"
+    assert "tie on fill rate and relevant cost" in decision.read_text(encoding="utf-8")
+    definition = model(project) / "definition/relationships.tmdl"
+    relations = definition.read_text(encoding="utf-8")
+    for fact in ("forecast", "accuracy", "leaderboard", "holdout"):
+        assert f"fromColumn: F_{fact}.horizon_weeks\n\ttoColumn: ForecastHorizon.horizon_weeks" in relations
+
+    amounts = project / "Data/F_policy.csv"
+    with amounts.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        fields = reader.fieldnames
+    rows[0]["total_relevant_cost_usd"] = rows[0]["total_relevant_cost_cents"]
+    with amounts.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    with pytest.raises(ValueError, match="Incorrect financial display units"):
+        powerbi.validate(project)
