@@ -1,0 +1,7 @@
+# Financial planning methodology
+
+Keep retail and cost ledgers separate and reconcile period openings to prior closings by currency and scenario. At retail, planned receipts = planned ending stock + planned net sales + planned markdowns and other planned reductions − beginning stock, under a convention that avoids including markdown twice in net sales. Open-to-buy = planned receipts − on-order receipts due in period. A negative result flags overcommitment. Translate to the cost budget with planned item costs and mix. Document rounding and exchange rates explicitly.
+
+Gross margin = net sales less COGS. GMROI = period gross margin divided by average inventory at cost, without undocumented annualization. Average daily inventory is preferred, with disclosed opening/closing average as a fallback. Denominators of zero yield unavailable. Simulated working capital includes on-hand and any owned in-transit inventory, receivables and payables under stated payment and ownership terms. Separate inventory investment on the balance sheet from period cash payments.
+
+Model markdown margin, stockout opportunity cost from lost contribution, and carrying cost under comparable scenarios. Treat elasticity and substitutions as assumptions with sensitivity ranges. Avoid double-counting lost contribution in optimization. Reconcile simulated purchase orders to receipts, receipts to stock, stock to valuation, and projected cash to supplier payment terms.

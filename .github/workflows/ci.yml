@@ -1,0 +1,58 @@
+name: Phase 1 validation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create isolated Python environment
+        shell: pwsh
+        run: |
+          python -m venv --clear .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $Bin = if ($IsWindows) { ".venv/Scripts" } else { ".venv/bin" }
+          (Join-Path $env:GITHUB_WORKSPACE $Bin) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: python -m pip install -r requirements-dev.txt -r requirements-parquet.txt -r requirements-portfolio.txt
+      - run: python -m pip check
+      - run: python -m scripts.check_language
+      - run: python -m pytest -q
+      - run: python -m scripts.validate_demo
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/run_phase2.ps1 -Fixture
+      - if: runner.os == 'Linux'
+        run: python -m scripts.ingest_phase2 --fixture
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/run_phase22.ps1 -Fixture -CsvOnly
+      - if: runner.os == 'Linux'
+        run: python -m scripts.ingest_phase22 --fixture
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/run_phase3.ps1 -FixtureOnly -Workers 2
+      - if: runner.os == 'Linux'
+        run: python -m scripts.forecast_phase3 --fixture-only --workers 2
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/run_phase45.ps1 -FixtureOnly -Question budget
+      - if: runner.os == 'Linux'
+        run: python -m scripts.plan_phase45 --fixture-only --question budget
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/run_phase6.ps1 -PublicOnly
+      - if: runner.os == 'Linux'
+        run: python -m scripts.build_phase6 --public-only
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/repair_powerbi.ps1 -PublicOnly -NoOpen
+      - if: runner.os == 'Linux'
+        run: python -m scripts.repair_powerbi --public-only --no-open
+      - run: python -m scripts.finalize_portfolio

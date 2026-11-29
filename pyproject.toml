@@ -1,0 +1,10 @@
+[project]
+name = "luxury-merchandising-planning"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-config --strict-markers"
+pythonpath = ["."]

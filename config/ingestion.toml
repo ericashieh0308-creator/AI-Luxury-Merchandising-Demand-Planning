@@ -1,0 +1,28 @@
+[paths]
+fashion = "data/raw/fashion"
+cosmetics = "data/raw/cosmetics"
+output = "output/phase2"
+
+[fashion]
+date_formats = ["%Y-%m-%d"]
+currency = "UNKNOWN"
+return_sign = "unverified" # positive_magnitude or signed
+interval_end = "unverified" # inclusive or exclusive
+stock_cost_verified = false
+stock_statuses = [] # explicit approved pool; multiple simultaneous records remain ambiguous
+# analysis_cutoff = 2025-12-31
+true_return = ["true", "yes", "1"]
+false_return = ["false", "no", "0"]
+full_price = ["Full Price"]
+promotion = ["Promotion"]
+markdown = ["Markdown"]
+clearance = ["Clearance"]
+
+[forecast]
+horizons = [4, 8, 12]
+min_training_weeks = 8
+min_validation_origins = 3
+
+# Override expected CSV headers by normalized column name.
+[fashion.sales_mapping]
+[fashion.inventory_mapping]

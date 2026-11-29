@@ -1,0 +1,48 @@
+{
+  "release": "Phase 7 release candidate",
+  "publication_scope": "Approved synthetic analytics and authored documentation",
+  "inputs": {
+    "approved_bundle_sha256": "beea4e5f8f5672821839d4d9856cb1810e2b2607501465faaa1df03c40ed29af",
+    "report_source_sha256": "89c8850526aa4a0a37f2a2336f16d62629968394604a37977080c205f63047c1"
+  },
+  "files": {
+    "Executive_Decision_Brief.pdf": {
+      "sha256": "d2161de6bacab1777a04c2e1868894dbfed3ae301fdeed4dac6952edbccaba78",
+      "pages": 2
+    },
+    "Integrated_Commercial_Planning_Work_Sample.pdf": {
+      "sha256": "b99bff6311d4c1776e21f3d554ca80cede389c11c311c040e3def447f5d39802",
+      "pages": 15
+    },
+    "README.md": {
+      "sha256": "f7d66dc71e4e979c8320a7c0f5a0755ec1b3ab2e28ed69587da07ffdce9bdedd"
+    },
+    "career/linkedin.md": {
+      "sha256": "3f1540d3e33e759a30e1c84cdbe2d0eb0e0023c295033be46bea7330594238d6"
+    },
+    "career/resume-bullets.md": {
+      "sha256": "4f32184b93adf54411b109bf2280521f1c1d919173b7ab4fca131e7a94bc60b8"
+    },
+    "demo/demo-and-deployment.md": {
+      "sha256": "e3016eb1ba70f7fdc80e7ccced39f056d000c014de287de59ca670307fbf8374"
+    },
+    "evidence/release-checklist.md": {
+      "sha256": "749230ee7957c2b3e689e0ce3903a0044836760cbc692ec577dbe5dc75dac403"
+    },
+    "interview/interview-guide.md": {
+      "sha256": "b4249e59dec6dd2bd18ff76b6f3e30e7861c1f95b571b15e4bdfc25dd60ef7dc"
+    },
+    "role_specific/Commercial_Analytics_and_BI.pdf": {
+      "sha256": "c0ce337f95ee08bbc9844eae313ed0a78a7422fb6fb2ea3bb06421f5649d1f0b",
+      "pages": 1
+    },
+    "role_specific/Commercial_Finance_and_FPA.pdf": {
+      "sha256": "ae54e65fdab998f4ef438d6ae8173ee31311cfe09b7ef43526be8a33e42fdcff",
+      "pages": 1
+    },
+    "role_specific/Merchandising_and_Demand_Planning.pdf": {
+      "sha256": "f1bf3b939ffa24b4fc61632fa0d05957b6961d7adf43be099ca2d5793df11583",
+      "pages": 1
+    }
+  }
+}

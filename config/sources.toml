@@ -1,0 +1,123 @@
+# Last attempted in the cloud on 2026-11-28 America/New_York (2026-11-29 UTC).
+# External datasets and derivatives are withheld from public export.
+[cosmetics]
+version = "Unverified"
+publication_date = "Unverified or not applicable"
+observation_period = "October 2019 through February 2020 expected"
+provenance = "Historical logged purchase and engagement events"
+redistribution = "Withheld pending affirmative source-rights verification"
+url = "https://www.kaggle.com/datasets/mkechinov/ecommerce-events-history-in-cosmetics-shop"
+publisher = "mkechinov (listing account; upstream publisher unverified)"
+access_attempt = "2026-11-29"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+attribution = "Record listing and original publisher after verification"
+permissions = "Manual access subject to current listing and terms"
+limitations = "Duration, uniqueness, timezone and currency require verification; no verified units"
+public_export = false
+
+[m5]
+active = false
+url = "https://www.kaggle.com/competitions/m5-forecasting-accuracy"
+publisher = "M5 competition organizers; Walmart data attribution to verify"
+access_attempt = "2026-11-29"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+attribution = "Record competition, organizers and upstream owner after verification"
+permissions = "Review and accept applicable competition rules before download"
+limitations = "Separate benchmark; full supplemental covariates and rules unverified"
+public_export = false
+
+[olist]
+url = "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce"
+publisher = "Olist (listing account)"
+access_attempt = "2026-11-29"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+attribution = "Verify exact attribution and restrictions on listing"
+permissions = "Manual access subject to current listing and terms"
+limitations = "Multi-table order semantics; identifiers and locations need controlled handling"
+public_export = false
+
+[uci]
+url = "https://archive.ics.uci.edu/dataset/502/online+retail+ii"
+publisher = "UCI Machine Learning Repository; source attribution to verify"
+access_attempt = "2026-11-29"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+attribution = "Verify exact citation, license and dataset version"
+permissions = "Check publisher terms before obtaining workbook"
+limitations = "Returns and administrative lines; historical gift retail rather than beauty"
+public_export = false
+
+[amazon_reviews]
+url = "https://cseweb.ucsd.edu/~jmcauley/datasets/amazon_v2/"
+publisher = "UCSD Amazon Review Data project"
+access_attempt = "2026-11-29"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+attribution = "Verify required citations and upstream terms"
+permissions = "Metadata-only candidate pending rights review"
+limitations = "Reviews and product metadata cannot measure sales or demand"
+public_export = false
+
+[public_demo]
+version = "Versioned project configuration"
+publication_date = "Unverified or not applicable"
+observation_period = "Fictional configured dates"
+provenance = "SIMULATED outputs and ASSUMPTION inputs"
+redistribution = "Project demo aggregates only"
+url = "src/data/synthetic.py"
+publisher = "Project-authored deterministic generator"
+verification = "LOCAL_GENERATOR"
+license = "No third-party dataset used; repository publication rights apply"
+attribution = "Label as synthetic and identify generator configuration"
+permissions = "Aggregate export allowed by demo policy"
+limitations = "Illustrative transactions only; no real business performance"
+public_export = true
+
+[fashion]
+version = "Mendeley record version 1"
+publication_date = "Unverified or not applicable"
+observation_period = "Unverified"
+provenance = "Source-reported sales summaries and stock intervals"
+redistribution = "Withheld pending affirmative source-rights verification"
+url = "https://data.mendeley.com/datasets/27x8mjm8k4/1"
+doi = "10.17632/27x8mjm8k4.1"
+publisher = "Mendeley Data listing; depositor and upstream provenance pending verification"
+access_attempt = "2026-11-29"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+attribution = "Verify author, version and requested attribution at the publisher"
+permissions = "Local ingestion subject to authorized acquisition; publication denied pending verification"
+limitations = "Actual schema, business grain, currency, return signs and stock interval semantics unverified"
+public_export = false
+active = true
+
+[extended_retail]
+url = "https://zenodo.org/records/19784493"
+publisher = "Zenodo record; depositor unverified"
+version = "Record 19784493; release version unverified"
+publication_date = "Unverified"
+observation_period = "December 2023 to April 2026 (preliminary, unverified)"
+provenance = "Source-reported retail observations; each fixture is SIMULATED"
+verification = "PROXY_403"
+license = "UNVERIFIED"
+permissions = "Local analysis only after authorized acquisition"
+public_export = false
+redistribution = "Withheld pending affirmative source-rights verification"
+limitations = "Actual schema, counts, zero frequency, temporal fields, file equivalence and business grain unverified"
+
+[sephora_catalog]
+url = "Project 1 local authorized catalog export"
+publisher = "Sephora catalog context; upstream export and terms unverified"
+version = "November 2026 snapshot expected"
+publication_date = "Unverified"
+observation_period = "November 2026 expected"
+provenance = "Catalog observations; each fixture is SIMULATED"
+verification = "LOCAL_SOURCE_UNAVAILABLE"
+license = "UNVERIFIED"
+permissions = "Reuse the authorized local Project 1 export under its existing terms"
+public_export = false
+redistribution = "Withheld pending affirmative source-rights verification"
+limitations = "Catalog data alone cannot support unit sales, stock, demand, or causal inference"
