@@ -49,7 +49,11 @@ def main():
         fashion = load_config(ROOT / "config/ingestion.toml")
         with TemporaryDirectory() as temporary:
             directory = Path(temporary)
+            stable_paths = fashion["paths"].copy()
             fixture(directory, config, fashion)
+            # Discovery already supplies the temporary fixture paths. Keep them
+            # out of the content identity so later runs resume the same fits.
+            fashion["paths"] = stable_paths
             source = integrate(discover([directory], csv_only=True, mode="core"), config, fashion,
                                args.output / ".fixture-snapshots", mode="core", provenance="SIMULATED",
                                csv_only=True, progress=progress)

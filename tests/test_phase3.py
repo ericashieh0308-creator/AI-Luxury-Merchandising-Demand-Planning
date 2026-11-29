@@ -2,6 +2,8 @@ import csv
 from datetime import date, timedelta
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -175,3 +177,13 @@ def test_snapshot_reuse_checkpoints_and_publication(source, tmp_path, monkeypatc
     assert experiment.read_json(checkpoint)["result"]
     with pytest.raises(ValueError, match="Git-ignored"):
         experiment.run(snapshot, ROOT / "docs", "SIMULATED", "quick")
+
+def test_fixture_cli_reuses_snapshot_evidence_and_checkpoints(tmp_path):
+    command = [sys.executable, "-m", "scripts.forecast_phase3", "--fixture-only",
+               "--mode", "quick", "--output", str(tmp_path)]
+    first = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    second = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    assert "24 scheduled, 0 resumed" in first
+    assert "Reusing the completed private snapshot" in second
+    assert "Using cached source evidence and weekly panels" in second
+    assert "24 scheduled, 24 resumed" in second
