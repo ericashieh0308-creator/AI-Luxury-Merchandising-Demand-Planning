@@ -24,14 +24,29 @@ def identity(path, allowed):
     return path.resolve()
 
 
-def discover(roots, explicit=None, *, csv_only=False):
+def discover(roots, explicit=None, *, csv_only=False, mode="all"):
     explicit = explicit or {}
     if csv_only and explicit.get("parquet"):
         raise ValueError("CSV-only mode cannot be combined with an explicit Parquet input.")
+    enabled = {
+        "all": {"csv", "parquet", "sales", "inventory", "catalog", "beauty"},
+        "core": {"csv", "parquet", "sales", "inventory"},
+        "beauty": {"beauty"},
+        "catalog": {"catalog"},
+    }[mode]
+    filenames = {name.casefold() for key, name in NAMES.items()
+                 if key in enabled and not (key == "parquet" and csv_only)}
+    if "catalog" in enabled:
+        filenames.update(CATALOG_NAMES)
+    if "beauty" in enabled:
+        filenames.update(name.casefold() for name in MONTHS)
     root_files = set()
     for root in roots:
         if root.is_dir():
-            root_files.update(path for path in root.rglob("*") if path.is_file())
+            root_files.update(path for path in root.rglob("*")
+                              if (path.name.casefold() in filenames
+                                  or ("beauty" in enabled and path.suffix.lower() == ".zip"))
+                              and path.is_file())
     found, failures = {}, {}
 
     def resolve(key, name, suffixes):
@@ -42,19 +57,19 @@ def discover(roots, explicit=None, *, csv_only=False):
 
     for key, name in NAMES.items():
         try:
-            found[key] = None if csv_only and key == "parquet" else resolve(key, name, {Path(name).suffix})
+            found[key] = None if key not in enabled or (csv_only and key == "parquet") else resolve(key, name, {Path(name).suffix})
         except (ValueError, OSError) as error:
             if key in {"csv", "parquet"}:
                 raise
             found[key] = None
             failures[key] = {"status": "Rejected optional input", "message": str(error)}
     try:
-        found["catalog"] = resolve("catalog", CATALOG_NAMES, {".csv", ".parquet"})
+        found["catalog"] = resolve("catalog", CATALOG_NAMES, {".csv", ".parquet"}) if "catalog" in enabled else None
     except (ValueError, OSError) as error:
         found["catalog"] = None
         failures["catalog"] = {"status": "Rejected optional input", "message": str(error)}
     try:
-        found["beauty"] = discover_beauty(root_files, explicit.get("cosmetics"))
+        found["beauty"] = discover_beauty(root_files, explicit.get("cosmetics")) if "beauty" in enabled else []
     except (ValueError, OSError, BadZipFile) as error:
         found["beauty"] = []
         failures["beauty"] = {"status": "Rejected optional input", "message": str(error)}

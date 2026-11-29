@@ -37,3 +37,5 @@ On Windows run `.\scripts\run_phase2.ps1 -Fixture` for the synthetic enterprise 
 ### Multi-source integration and forecasting readiness
 
 Phase 2.2 adds an independent Extended Retail ingestion path with CSV and optional Parquet comparison, five separated domains, intermittent sales diagnostics, and a temporal feature registry. Run `python -m scripts.ingest_phase22 --fixture` for the fictional end-to-end workflow. [Windows workflow, mapping and validation gates](docs/phase-2-2-handoff.md)
+
+Phase 2.3 defaults to fast core ingestion for Extended Retail and Fashion. Historical Beauty and Sephora run independently on request. [Fast core command and readiness reports](docs/phase-2-3-handoff.md)

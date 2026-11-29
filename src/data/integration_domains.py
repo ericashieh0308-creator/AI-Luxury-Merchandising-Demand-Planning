@@ -34,12 +34,12 @@ def optional_load(db, quality=None):
         db.execute("RELEASE optional_feed")
 
 
-def optional_domains(db, sources, fingerprints, phase2, config, stage, provenance, progress):
+def optional_domains(db, sources, fingerprints, phase2, config, stage, provenance, progress, *, include_assumptions=True):
     results = {}
     quality = Quality(db)
     fashion = settings(phase2) if sources["sales"] or sources["inventory"] else {}
     files = {}
-    sequence = 0
+    sequence = 0 if sources["sales"] or sources["inventory"] else 2
     for role in FASHION_FILES:
         path = sources[role]
         if not path:
@@ -87,7 +87,7 @@ def optional_domains(db, sources, fingerprints, phase2, config, stage, provenanc
                 db.execute("INSERT INTO input_file VALUES (?,?,?,?,?,?)",
                            (sequence, "beauty", "events", name, fingerprints[path], provenance))
                 with open_csv(path, member) as handle:
-                    monthly[name] = beauty_etl.ingest(db, handle, sequence, quality)
+                    monthly[name] = beauty_etl.ingest(db, handle, sequence, quality, progress=progress)
         except (ValueError, OSError, csv.Error, KeyError, BadZipFile) as error:
             monthly[name] = {"status": "Rejected optional input", "message": str(error)}
             quality.summarize("invalid_beauty_month_input", "HIGH")
@@ -117,7 +117,7 @@ def optional_domains(db, sources, fingerprints, phase2, config, stage, provenanc
     except (ValueError, OSError, csv.Error, KeyError, BadZipFile) as error:
         results["catalog"] = {"status": "Rejected optional input", "message": str(error)}
         quality.summarize("invalid_catalog_input", "HIGH")
-    assumptions = load_config(ROOT / "config/planning_scenarios.toml")
+    assumptions = load_config(ROOT / "config/planning_scenarios.toml") if include_assumptions else {}
     for scenario, values in assumptions.items():
         for metric, value in values.items():
             unit = "USD" if metric.endswith("_usd") else "units" if metric.endswith("_units") else (

@@ -9,7 +9,7 @@ from zipfile import BadZipFile
 
 from src.data.extended_retail import (
     FLAGS, NULLS, OPTIONAL_NUMBERS, csv_encoding, day_value, header_mapping, records,
-    resolved_columns, retail_number, source_value,
+    resolved_columns, retail_number, return_indicator, source_value,
 )
 from src.data.pipeline import open_csv, settings
 from src.data.retail import INVENTORY, MONEY_SCALE, SALES, normalize_inventory, normalize_sales
@@ -90,7 +90,7 @@ def extended(path, config):
                 except ValueError:
                     warnings[f"invalid_date_format_{key}"] += 1
         for key in ("active", "return_indicator", "discontinued", "anomaly"):
-            if row.get(key) and row[key].casefold() not in FLAGS:
+            if row.get(key) and (return_indicator(row[key]) is None if key == "return_indicator" else row[key].casefold() not in FLAGS):
                 warnings[f"invalid_boolean_format_{key}"] += 1
 
     return sample(lambda: records(path), lambda headers: resolved_columns(headers, config["columns"]),

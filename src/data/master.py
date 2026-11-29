@@ -28,6 +28,33 @@ def member(connection, table: str, key: str, attrs: dict, issue):
             connection.execute(f"UPDATE {table} SET {name} = ? WHERE {KEYS[table]} = ?", (value, key))
 
 
+class MasterCache:
+    """Skip repeated database lookups for the same conflict-free attributes."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.confirmed = {}
+
+    def member(self, table, key, attrs, issue):
+        identity = (table, key)
+        if self.confirmed.get(identity) == attrs:
+            return
+        conflict = False
+
+        def record(code, severity):
+            nonlocal conflict
+            conflict = True
+            issue(code, severity)
+
+        member(self.connection, table, key, attrs, record)
+        if conflict:
+            self.confirmed.pop(identity, None)
+        else:
+            if len(self.confirmed) >= 32_768:
+                self.confirmed.clear()
+            self.confirmed[identity] = attrs
+
+
 KEYS = {"retailer_product": "sku", "retailer_store": "code", "beauty_product": "sku", "sales_type": "code"}
 KEYS.update({"extended_product": "sku", "extended_store": "store"})
 

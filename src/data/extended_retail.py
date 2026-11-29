@@ -10,8 +10,9 @@ import json
 import re
 
 from src.data.config import ROOT, load_config
-from src.data.master import member
+from src.data.master import MasterCache
 from src.data.retail import MONEY_SCALE, number, parse_date
+from src.data.progress import RecordProgress
 
 REQUIRED = {"day", "sku", "store", "units"}
 OPTIONAL_NUMBERS = {"revenue", "cogs", "discount", "discount_rate", "inventory"}
@@ -30,6 +31,57 @@ PRODUCTION_COLUMNS = dict(zip(
 NULLS = {"", "null", "none", "na", "n/a", "nan", r"\n"}
 FLAGS = {"true": 1, "yes": 1, "1": 1, "1.0": 1, "y": 1, "t": 1,
          "false": 0, "no": 0, "0": 0, "0.0": 0, "n": 0, "f": 0}
+
+
+RETURN_LABELS = {"return": 1, "returned": 1, "not return": 0, "not returned": 0, "non-return": 0, "non return": 0,
+                 "no return": 0, "not a return": 0}
+
+
+def return_indicator(value):
+    token = value.strip().casefold()
+    if "." in token and re.fullmatch(r"[01]\.0+", token):
+        return int(token[0])
+    return FLAGS.get(token, RETURN_LABELS.get(token))
+
+
+def retail_input_profile(path, mapping, progress):
+    """Count exact return tokens in a single streaming pass before transformation."""
+    counts = Counter()
+    field = mapping.get("return_indicator")
+    total = 0
+    malformed = 0
+    meter = RecordProgress("Return indicator profile", None, progress)
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding=csv_encoding(path), newline="") as handle:
+            reader = csv.reader(handle, strict=True)
+            headers = next(reader, [])
+            index = headers.index(field) if field else None
+            for row in reader:
+                if not row:
+                    continue
+                total += 1
+                meter.update(total)
+                if len(row) != len(headers):
+                    malformed += 1
+                elif index is not None:
+                    counts[row[index]] += 1
+    else:
+        with records(path) as (headers, rows):
+            for row in rows:
+                total += 1
+                meter.update(total)
+                if field:
+                    counts[source_value(row[field])] += 1
+    values = []
+    for raw, count in sorted(counts.items()):
+        parsed = return_indicator(raw)
+        status = "Missing" if raw.strip().casefold() in NULLS else "Recognized" if parsed is not None else "Unknown"
+        values.append({"source_value": raw, "records": count, "status": status, "boolean": bool(parsed) if parsed is not None else None})
+    unknown = sum(entry["records"] for entry in values if entry["status"] == "Unknown")
+    meter.update(total, final=True)
+    progress(f"Extended Retail profile: {total:,} records, {len(values):,} distinct return values, {unknown:,} unknown indicators")
+    return {"source_field": field, "source_records": total, "malformed_records": malformed,
+            "unknown_records": unknown, "values": values}
 
 
 def resolved_columns(headers, configured):
@@ -63,9 +115,9 @@ def mapped_values(original, mapping):
 
 def retail_number(value, scale=1):
     # Thousands separators are accepted only with an unambiguous decimal point.
-    if re.fullmatch(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]+", value):
+    if "," in value and re.fullmatch(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]+", value):
         value = value.replace(",", "")
-    if len(value) <= 30 and re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[Ee][+-]?[0-9]{1,2}", value):
+    if ("e" in value or "E" in value) and len(value) <= 30 and re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[Ee][+-]?[0-9]{1,2}", value):
         decimal = Decimal(value)
         if decimal.adjusted() > 12 or (decimal and decimal.adjusted() < -4):
             raise ValueError("invalid_number")
@@ -193,17 +245,22 @@ def classify(units, active, stock, config):
     return "positive_sales"
 
 
-def ingest(db, path, config, schema=None):
+def ingest(db, path, config, schema=None, *, expected_records=None, progress=None):
     if config["return_policy"] not in RETURN_POLICIES:
         raise ValueError("Unsupported return_policy")
     if not re.fullmatch(r"[A-Z]{3}|UNKNOWN", config["currency"]):
         raise ValueError("Configure an ISO currency code or UNKNOWN")
     counts, missing, totals, inventory_counts = Counter(), Counter(), Counter(), Counter()
+    meter = RecordProgress("Extended Retail load", expected_records, progress)
+    batch = []
+    master = MasterCache(db)
+    insert = "INSERT INTO extended_observation VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
     with records(path) as (headers, rows):
         mapping, profile = schema or resolved_columns(headers, config["columns"])
         unknown_discount = profile == "extended_retail_v1" and "discount_rate_is_percent" not in config
         for line, source in enumerate(rows, start=2):
             counts["source_records"] += 1
+            meter.update(counts["source_records"])
 
             def issue(code, severity="HIGH"):
                 db.execute("INSERT INTO extended_issue VALUES (?,?,?)", (line, code, severity))
@@ -239,7 +296,7 @@ def ingest(db, path, config, schema=None):
                     issue(f"invalid_{key}")
             active = FLAGS.get(row.get("active", "").casefold())
             for key in ("active", "return_indicator", "anomaly", "discontinued"):
-                if row.get(key) and row[key].casefold() not in FLAGS:
+                if row.get(key) and (return_indicator(row[key]) is None if key == "return_indicator" else row[key].casefold() not in FLAGS):
                     issue(f"invalid_{key}_indicator")
             if parsed["inventory"] is None:
                 inventory_counts["inventory_unknown"] += 1
@@ -269,9 +326,9 @@ def ingest(db, path, config, schema=None):
             state = classify(units, active, parsed["inventory"], config)
             if state == "missing_units" and row.get("units"):
                 state = "invalid_units"
-            if FLAGS.get(row.get("return_indicator", "").casefold()) == 1:
+            if return_indicator(row.get("return_indicator", "")) == 1:
                 state = "return_or_negative" if config["return_policy"] == "signed_net" else "return_policy_unverified"
-            if row.get("return_indicator") and row["return_indicator"].casefold() not in FLAGS:
+            if row.get("return_indicator") and return_indicator(row["return_indicator"]) is None:
                 state = "invalid_return_indicator"
             if unit_mismatch:
                 state = "unit_conflict"
@@ -286,18 +343,23 @@ def ingest(db, path, config, schema=None):
                             issue(f"future_{key}", "MEDIUM")
                     except ValueError:
                         issue(f"invalid_{key}", "MEDIUM")
-            member(db, "extended_product", row["sku"], {
+            master.member("extended_product", row["sku"], {
                 key: row.get(key) or None for key in ("category", "division", "description")
             }, issue)
-            member(db, "extended_store", row["store"], {"name": row.get("store_name") or None}, issue)
-            db.execute("""INSERT INTO extended_observation VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+            master.member("extended_store", row["store"], {"name": row.get("store_name") or None}, issue)
+            batch.append((
                 line, day, row["sku"], row["store"], units, parsed["revenue"], parsed["cogs"],
                 parsed["discount"], parsed["discount_rate"], parsed["inventory"], active, state, raw,
             ))
+            if len(batch) >= 4096:
+                db.executemany(insert, batch)
+                batch.clear()
             counts[state] += 1
             for key in ("units", "revenue", "cogs"):
                 if parsed[key] is not None:
                     totals[key] += parsed[key]
+    db.executemany(insert, batch)
+    meter.update(counts["source_records"], final=True)
     db.execute("""INSERT INTO extended_issue
         SELECT source_record,'duplicate_business_key','HIGH' FROM extended_observation o
         JOIN (SELECT sku,store,day FROM extended_observation GROUP BY 1,2,3 HAVING COUNT(*) > 1) d

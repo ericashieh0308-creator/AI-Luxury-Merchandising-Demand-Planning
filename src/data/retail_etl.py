@@ -33,6 +33,8 @@ def ingest(connection, handle, file_id, role, config, quality):
         value.casefold(): name for name in ("full_price", "promotion", "markdown", "clearance")
         for value in config[name]
     }
+    batch = []
+    insert = None
     for line, original in mapped_rows(handle, expected, config[f"{role}_mapping"]):
         source_count += 1
         issue = quality.at(file_id, line)
@@ -80,11 +82,15 @@ def ingest(connection, handle, file_id, role, config, quality):
                 issue("inventory_cost_discrepancy", "HIGH")
             if fact["selling_value"] != fact["quantity"] * fact["unit_price"] or fact["unit_price"] < 0:
                 issue("inventory_selling_value_discrepancy", "MEDIUM")
-        connection.execute(
-            f"INSERT INTO {table} ({', '.join(fields)}) VALUES ({', '.join(':' + key for key in fields)})",
-            fields,
-        )
+        if insert is None:
+            insert = f"INSERT INTO {table} ({', '.join(fields)}) VALUES ({', '.join(':' + key for key in fields)})"
+        batch.append(fields)
+        if len(batch) >= 4096:
+            connection.executemany(insert, batch)
+            batch.clear()
         loaded += 1
+    if batch:
+        connection.executemany(insert, batch)
 
     columns = ", ".join(f"COALESCE(SUM({name}), 0)" for name in totals_fields)
     count, *totals = connection.execute(

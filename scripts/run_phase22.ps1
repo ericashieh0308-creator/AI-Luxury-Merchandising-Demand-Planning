@@ -11,6 +11,7 @@ param(
     [string]$Catalog,
     [string[]]$Search,
     [ValidateSet("csv", "parquet")][string]$Prefer = "csv",
+    [ValidateSet("core", "all", "beauty", "catalog")][string]$Mode = "core",
     [switch]$CsvOnly,
     [switch]$DryRun,
     [switch]$Fixture
@@ -24,7 +25,7 @@ if (-not $Downloads) {
         $Downloads = [Environment]::ExpandEnvironmentVariables($DownloadFolder)
     }
 }
-$Arguments = @("-m", "scripts.ingest_phase22", "--prefer", $Prefer, "--install-parquet")
+$Arguments = @("-m", "scripts.ingest_phase22", "--prefer", $Prefer, "--mode", $Mode, "--install-parquet")
 $Options = [ordered]@{
     "config" = $Config; "fashion-config" = $FashionConfig; "output" = $Output
     "downloads" = $Downloads; "csv" = $Csv; "parquet" = $Parquet; "sales" = $Sales

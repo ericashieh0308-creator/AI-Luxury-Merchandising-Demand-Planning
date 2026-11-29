@@ -1,6 +1,7 @@
 # Phase 2.2 integration and forecasting readiness
 
 ## Run on Windows
+The current default is fast core ingestion. See the [Phase 2.3 handoff](phase-2-3-handoff.md) for independent optional workflows and cache behavior.
 
 From the existing development branch checkout, run the following PowerShell command for production CSV ingestion. It stops for local changes except the known untracked local configuration file. The fast-forward merge also refuses to overwrite ignored files.
 

@@ -89,18 +89,14 @@ def _panel_sql(level):
     expressions = SERIES[level]
     key2 = expressions[1] if len(expressions) == 2 else "''"
     return f"""
-        WITH source AS (
+        WITH pair_days AS (
           SELECT {expressions[0]} AS key1, {key2} AS key2,
-                 o.sku, o.store, o.day, o.units, o.state, o.active
-          FROM extended_observation o JOIN extended_product p USING(sku)
-        ), pair_days AS (
-          SELECT key1,key2,sku,store,day,COUNT(*) AS records, MIN(state) AS state,
-                 SUM(units) AS units, MIN(active) AS active
-          FROM source GROUP BY key1,key2,sku,store,day
+                 o.day,o.records,o.state,o.units,o.active
+          FROM readiness_pair_day o JOIN extended_product p USING(sku)
         ), roster AS (
-          SELECT key1,key2,COUNT(*) AS expected FROM (
-            SELECT DISTINCT key1,key2,sku,store FROM source
-          ) GROUP BY key1,key2
+          SELECT {expressions[0]} AS key1,{key2} AS key2,COUNT(*) AS expected
+          FROM readiness_roster o JOIN extended_product p USING(sku)
+          GROUP BY 1,2
         )
         SELECT d.key1,d.key2,d.day,COUNT(*),r.expected,
           SUM(CASE WHEN records=1 AND state IN ('positive_sales','observed_zero') THEN 1 ELSE 0 END),
@@ -130,6 +126,12 @@ def evaluate(db, config, retail, profile, write_day, write_week):
         gate.append("Rejected source records require review")
     hierarchy_conflicted = db.execute("""SELECT 1 FROM extended_issue
         WHERE code='master_conflict_extended_product_category' LIMIT 1""").fetchone() is not None
+    db.execute("""CREATE TEMP TABLE readiness_pair_day AS
+        SELECT sku,store,day,COUNT(*) AS records,MIN(state) AS state,
+               SUM(units) AS units,MIN(active) AS active
+        FROM extended_observation GROUP BY sku,store,day""")
+    db.execute("""CREATE TEMP TABLE readiness_roster AS
+        SELECT DISTINCT sku,store FROM readiness_pair_day""")
     for level in SERIES:
         for key, records in groupby(db.execute(_panel_sql(level)), key=lambda row: row[:2]):
             dates, values, states, active_dates = [], [], Counter(), []
@@ -200,4 +202,6 @@ def evaluate(db, config, retail, profile, write_day, write_week):
                     "candidate_models": models(profile_stats["pattern"], permitted, annual, result["terminal_run_weeks"]),
                     "feature_availability_certified": False,
                 })
+    db.execute("DROP TABLE readiness_roster")
+    db.execute("DROP TABLE readiness_pair_day")
     return demand, readiness

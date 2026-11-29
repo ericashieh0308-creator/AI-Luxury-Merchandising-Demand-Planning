@@ -4,7 +4,8 @@ import csv
 from collections import Counter
 from datetime import datetime, timezone
 
-from src.data.master import member
+from src.data.master import MasterCache
+from src.data.progress import RecordProgress
 from src.data.retail import MONEY_SCALE, number, signature
 from src.data.retail_etl import calendar
 
@@ -13,15 +14,21 @@ FIELDS = ("event_time", "event_type", "product_id", "brand", "category_code", "c
 EVENTS = {"view", "cart", "remove_from_cart", "purchase"}
 
 
-def ingest(connection, handle, file_id, quality):
+def ingest(connection, handle, file_id, quality, *, progress=None):
     reader = csv.DictReader(handle)
     headers = reader.fieldnames or []
     if not {"event_time", "event_type", "product_id", "price"} <= set(headers) or len(headers) != len(set(headers)):
         raise ValueError("Cosmetics CSV schema invalid")
     events = Counter()
     source = 0
+    batch = []
+    days = set()
+    master = MasterCache(connection)
+    meter = RecordProgress(f"Historical Beauty file {file_id}", None, progress)
+    insert = "INSERT INTO beauty_event VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     for line, original in enumerate(reader, start=2):
         source += 1
+        meter.update(source)
         issue = quality.at(file_id, line)
         if None in original or any(value is None for value in original.values()):
             issue("malformed_csv_record", "HIGH", True)
@@ -45,7 +52,7 @@ def ingest(connection, handle, file_id, quality):
         if sku is None:
             issue("missing_beauty_product_identifier", "MEDIUM")
         else:
-            member(connection, "beauty_product", sku, {
+            master.member("beauty_product", sku, {
                 field: row[field] or None for field in ("brand", "category_code", "category_id")
             }, issue)
         price = None
@@ -58,11 +65,18 @@ def ingest(connection, handle, file_id, quality):
                 price = None
                 issue("invalid_beauty_price", "MEDIUM")
         day = timestamp.date().isoformat()
-        calendar(connection, day)
-        connection.execute("INSERT INTO beauty_event VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
+        if day not in days:
+            calendar(connection, day)
+            days.add(day)
+        batch.append((
             file_id, line, timestamp.isoformat(), day, sku, row["event_type"], price, signature(row),
         ))
+        if len(batch) >= 4096:
+            connection.executemany(insert, batch)
+            batch.clear()
         events[row["event_type"]] += 1
+    connection.executemany(insert, batch)
+    meter.update(source, final=True)
     stored = dict(connection.execute("""
         SELECT event_type, COUNT(*) FROM beauty_event WHERE file_id = ? GROUP BY event_type
     """, (file_id,)))
